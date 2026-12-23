@@ -1,6 +1,7 @@
 *.jks
 *.keystore
 *.apk
+!releases/WhisperGlass-latest.apk
 local.properties
 .gradle/
 build/
