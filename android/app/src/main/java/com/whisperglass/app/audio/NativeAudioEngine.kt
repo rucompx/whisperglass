@@ -113,6 +113,7 @@ class NativeAudioEngine(
             }
 
         // 2. Initialize 16 kHz AudioRecord
+        // VOICE_RECOGNITION captures far-field room speech cleanly (VOICE_COMMUNICATION suppresses distant speakers!)
         val minRecBuf = AudioRecord.getMinBufferSize(
             CAPTURE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
@@ -120,11 +121,17 @@ class NativeAudioEngine(
         )
         val recBufSize = max(minRecBuf * 2, CHUNK_BYTES * 4)
 
-        audioRecord = createAudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, recBufSize)
+        val preferredSource = if (useBluetoothSco) {
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION
+        } else {
+            MediaRecorder.AudioSource.VOICE_RECOGNITION
+        }
+
+        audioRecord = createAudioRecord(preferredSource, recBufSize)
             ?: createAudioRecord(MediaRecorder.AudioSource.MIC, recBufSize)
             ?: throw IllegalStateException("Mikrofon başlatılamadı (AudioRecord init failed).")
 
-        attachAudioEffects(audioRecord!!.audioSessionId)
+        attachAudioEffects(audioRecord!!.audioSessionId, useBluetoothSco)
         audioRecord!!.startRecording()
 
         // 3. Playback Loop Thread
@@ -185,7 +192,6 @@ class NativeAudioEngine(
                 }
 
                 if (wearerBlocked && !autoBlockedNow) {
-                    // Wearer started speaking -> flush any ongoing whisper immediately
                     flushPlayback()
                 }
                 autoBlockedNow = wearerBlocked
@@ -195,8 +201,12 @@ class NativeAudioEngine(
 
                 if (micMuted) continue
 
-                // Send silence frames when noise-gated OR wearer is speaking (keeps server VAD clean without hearing wearer)
-                val payload = if (effectiveOpen) buffer else silence
+                // Boost quiet far-field room speech gently so Gemini hears everyone around the wearer clearly
+                val payload = if (effectiveOpen) {
+                    if (db < -26) applySoftGain(buffer, 1.65f) else buffer
+                } else {
+                    silence
+                }
                 val b64 = Base64.encodeToString(payload, Base64.NO_WRAP)
                 onPcmChunk(b64, effectiveOpen)
             }
@@ -222,13 +232,11 @@ class NativeAudioEngine(
         }
     }
 
-    private fun attachAudioEffects(sessionId: Int) {
+    private fun attachAudioEffects(sessionId: Int, enableAec: Boolean) {
         try {
-            if (AcousticEchoCanceler.isAvailable()) {
+            // Only enable AEC when using handset/SCO mic; with Bluetooth A2DP earbuds, AEC is unnecessary and can clip room voices
+            if (enableAec && AcousticEchoCanceler.isAvailable()) {
                 aec = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
-            }
-            if (NoiseSuppressor.isAvailable()) {
-                ns = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
             }
             if (AutomaticGainControl.isAvailable()) {
                 agc = AutomaticGainControl.create(sessionId)?.apply { enabled = true }

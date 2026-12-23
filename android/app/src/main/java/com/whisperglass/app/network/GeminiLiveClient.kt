@@ -51,6 +51,7 @@ class GeminiLiveClient(
     @Volatile private var awaitingCalibrationDone = false
     @Volatile private var resumptionHandle: String? = null
     @Volatile private var useProactiveCurrent = true
+    @Volatile private var useMinimalSetup = false
     @Volatile private var reconnectAttempt = 0
     @Volatile private var lastSpeechSentAt = 0L
     @Volatile private var awaitingFirstAudio = false
@@ -63,6 +64,7 @@ class GeminiLiveClient(
         config = cfg
         wearerWavBase64 = enrolledVoiceWavBase64
         useProactiveCurrent = cfg.proactiveAudio
+        useMinimalSetup = false
         resumptionHandle = null
         reconnectAttempt = 0
         active.set(true)
@@ -118,10 +120,11 @@ class GeminiLiveClient(
                     return
                 }
 
-                if (!wasReady && useProactiveCurrent && (code == 1007 || reason.contains("proactiv", ignoreCase = true))) {
+                if (!wasReady && code == 1007 && (!useMinimalSetup || useProactiveCurrent)) {
                     useProactiveCurrent = false
-                    onLog("Model proactivity alanını reddetti; prompt filtresiyle yeniden bağlanılıyor...")
-                    scheduleReconnect(300L)
+                    useMinimalSetup = true
+                    onLog("Uyumlu sade kurulumla yeniden bağlanılıyor...")
+                    scheduleReconnect(250L)
                     return
                 }
 
@@ -172,6 +175,9 @@ class GeminiLiveClient(
                 JSONObject().put("voiceName", cfg.voiceName.ifBlank { "Kore" })
             )
         )
+        if (!useMinimalSetup && cfg.mode == com.whisperglass.app.config.WhisperMode.TR_TO_EN) {
+            speechConfig.put("languageCode", "en-US")
+        }
 
         val generationConfig = JSONObject()
             .put("responseModalities", JSONArray().put("AUDIO"))
@@ -187,6 +193,16 @@ class GeminiLiveClient(
             .put("outputAudioTranscription", JSONObject())
             .put("contextWindowCompression", JSONObject().put("slidingWindow", JSONObject()))
             .put("sessionResumption", sessionResumption)
+
+        if (!useMinimalSetup) {
+            val vadConfig = JSONObject()
+                .put("disabled", false)
+                .put("silenceDurationMs", 550)
+            setup.put(
+                "realtimeInputConfig",
+                JSONObject().put("automaticActivityDetection", vadConfig)
+            )
+        }
 
         if (!isTranslateOnly) {
             val hasVoice = !wearerWavBase64.isNullOrBlank() && cfg.voiceIdEnabled

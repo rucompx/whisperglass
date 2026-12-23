@@ -12,15 +12,13 @@
         android:orientation="vertical"
         android:padding="14dp">
 
-        <!-- TOP TELEMETRY HEADER -->
+        <!-- 1. COMPACT HEADER BAR -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="@drawable/bg_card"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="14dp"
-            android:paddingVertical="10dp">
+            android:paddingBottom="8dp">
 
             <LinearLayout
                 android:layout_width="0dp"
@@ -28,60 +26,64 @@
                 android:layout_weight="1"
                 android:orientation="vertical">
 
-                <TextView
+                <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="WhisperGlass"
-                    android:textColor="@color/wg_text_primary"
-                    android:textSize="18sp"
-                    android:textStyle="bold" />
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
 
-                <TextView
-                    android:id="@+id/tvStatusDetail"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Hazır · Ekran kapalıyken bile aktif"
-                    android:textColor="@color/wg_text_secondary"
-                    android:textSize="12sp" />
-            </LinearLayout>
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="WhisperGlass"
+                        android:textColor="@color/wg_text_primary"
+                        android:textSize="20sp"
+                        android:textStyle="bold" />
 
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:gravity="end"
-                android:orientation="vertical">
-
-                <TextView
-                    android:id="@+id/tvStatusBadge"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/bg_inset"
-                    android:fontFamily="monospace"
-                    android:paddingHorizontal="10dp"
-                    android:paddingVertical="4dp"
-                    android:text="HAZIR"
-                    android:textColor="@color/wg_text_secondary"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
+                    <TextView
+                        android:id="@+id/tvStatusBadge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:background="@drawable/bg_inset"
+                        android:fontFamily="monospace"
+                        android:paddingHorizontal="8dp"
+                        android:paddingVertical="3dp"
+                        android:text="HAZIR"
+                        android:textColor="@color/wg_text_secondary"
+                        android:textSize="10.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
 
                 <TextView
                     android:id="@+id/tvTelemetry"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    android:layout_marginTop="2dp"
                     android:fontFamily="monospace"
-                    android:text="-- ms · -72 dB"
+                    android:text="Hazır · -- ms · -72 dB"
                     android:textColor="@color/wg_text_muted"
                     android:textSize="11sp" />
             </LinearLayout>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnToggleSettings"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:text="Ayarlar"
+                android:textColor="@color/wg_text_primary"
+                android:textSize="12sp"
+                app:cornerRadius="10dp"
+                app:strokeColor="@color/wg_border" />
         </LinearLayout>
 
-        <!-- PROMINENT TOP API KEY BANNER -->
+        <!-- 2. SMART API KEY BANNER (Auto-hides once API key is saved!) -->
         <LinearLayout
             android:id="@+id/cardApiKeyBanner"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginBottom="10dp"
             android:background="@drawable/bg_card"
             android:gravity="center_vertical"
             android:orientation="horizontal"
@@ -98,7 +100,7 @@
                     android:id="@+id/tvApiKeyBannerTitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Gemini API Anahtarı Gerekli"
+                    android:text="Başlamak için API Anahtarı Ekle"
                     android:textColor="@color/wg_amber"
                     android:textSize="13sp"
                     android:textStyle="bold" />
@@ -108,7 +110,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="Başlamak için sağdaki butona dokunup anahtar ekleyin"
+                    android:text="Tek seferlik Google AI Studio anahtarı girin"
                     android:textColor="@color/wg_text_secondary"
                     android:textSize="11.5sp" />
             </LinearLayout>
@@ -126,106 +128,23 @@
                 app:cornerRadius="8dp" />
         </LinearLayout>
 
-        <!-- VOICE ENROLLMENT CARD (KENDİ SESİMİ TANIT) -->
-        <LinearLayout
-            android:id="@+id/cardVoiceEnroll"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:background="@drawable/bg_card"
-            android:orientation="vertical"
-            android:paddingHorizontal="14dp"
-            android:paddingVertical="10dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:id="@+id/tvVoiceEnrollTitle"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Kendi Sesini Tanıt (Önerilen)"
-                        android:textColor="@color/wg_amber"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/tvVoiceEnrollSub"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:text="Kendi sözlerin çevrilmez; başkası Türkçe konuşursa İngilizce prompt fısıldar"
-                        android:textColor="@color/wg_text_secondary"
-                        android:textSize="11.5sp" />
-                </LinearLayout>
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnEnrollVoice"
-                    android:layout_width="wrap_content"
-                    android:layout_height="38dp"
-                    android:layout_marginStart="8dp"
-                    android:text="Sesimi Tanıt"
-                    android:textColor="@color/wg_amber_dark"
-                    android:textSize="12sp"
-                    android:textStyle="bold"
-                    app:backgroundTint="@color/wg_amber"
-                    app:cornerRadius="8dp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/layoutEnrollProgress"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:background="@drawable/bg_inset"
-                android:orientation="vertical"
-                android:padding="10dp"
-                android:visibility="gone">
-
-                <TextView
-                    android:id="@+id/tvEnrollPrompt"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Şimdi normal sesinizle okuyun:\n&quot;Merhaba, bu benim kendi sesim. Ben konuşurken sistem sessiz kalacak, sadece başkalarını çevirecek.&quot;"
-                    android:textColor="@color/wg_text_primary"
-                    android:textSize="12.5sp" />
-
-                <ProgressBar
-                    android:id="@+id/pbEnrollProgress"
-                    style="?android:attr/progressBarStyleHorizontal"
-                    android:layout_width="match_parent"
-                    android:layout_height="8dp"
-                    android:layout_marginTop="8dp"
-                    android:max="100"
-                    android:progress="0"
-                    android:progressTint="@color/wg_amber"
-                    android:progressBackgroundTint="@color/wg_border" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <!-- VIEWFINDER + WHISPER HUD CARD -->
+        <!-- 3. MAIN HERO CARD: LIVE WHISPER + GIANT START BUTTON -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
             android:background="@drawable/bg_card"
             android:orientation="vertical"
-            android:padding="12dp">
+            android:padding="14dp">
 
+            <!-- Optional Camera Preview (Only visible when Camera Gaze is turned ON in Settings) -->
             <FrameLayout
+                android:id="@+id/cameraContainer"
                 android:layout_width="match_parent"
-                android:layout_height="220dp"
+                android:layout_height="150dp"
+                android:layout_marginBottom="10dp"
                 android:background="@drawable/bg_inset"
-                android:clipToOutline="true">
+                android:clipToOutline="true"
+                android:visibility="gone">
 
                 <androidx.camera.view.PreviewView
                     android:id="@+id/cameraPreview"
@@ -233,73 +152,29 @@
                     android:layout_height="match_parent"
                     app:scaleType="fillCenter" />
 
-                <LinearLayout
-                    android:id="@+id/viewfinderStandby"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:background="#CC0C0D0F"
-                    android:gravity="center"
-                    android:orientation="vertical"
-                    android:padding="16dp">
-
-                    <TextView
-                        android:id="@+id/tvStandbyTitle"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Göz Hizası (POV) Beklemede"
-                        android:textColor="@color/wg_text_primary"
-                        android:textSize="14sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:gravity="center"
-                        android:text="Kamera yalnızca konuşanın size bakıp bakmadığını (göz teması) tarar; görüntü çevirisi yapmaz. Ekran kapansa bile fısıltı kesilmez."
-                        android:textColor="@color/wg_text_secondary"
-                        android:textSize="12sp" />
-                </LinearLayout>
-
-                <!-- Top HUD Mode Tag -->
-                <TextView
-                    android:id="@+id/tvHudMode"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="top|start"
-                    android:layout_margin="10dp"
-                    android:background="#CC14161A"
-                    android:fontFamily="monospace"
-                    android:paddingHorizontal="8dp"
-                    android:paddingVertical="4dp"
-                    android:text="MOD: PROMPTER"
-                    android:textColor="@color/wg_amber"
-                    android:textSize="11sp" />
-
                 <TextView
                     android:id="@+id/tvCamStats"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_gravity="top|end"
-                    android:layout_margin="10dp"
+                    android:layout_margin="8dp"
                     android:background="#CC14161A"
                     android:fontFamily="monospace"
                     android:paddingHorizontal="8dp"
-                    android:paddingVertical="4dp"
-                    android:text="KAMERA: KAPALI"
+                    android:paddingVertical="3dp"
+                    android:text="GÖZ TEMASI"
                     android:textColor="@color/wg_text_secondary"
-                    android:textSize="11sp" />
+                    android:textSize="10.5sp" />
             </FrameLayout>
 
-            <!-- WHISPER HUD RIBBON -->
+            <!-- Live Whisper Display -->
             <LinearLayout
-                android:id="@+id/whisperHudBox"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
                 android:background="@drawable/bg_inset"
+                android:minHeight="132dp"
                 android:orientation="vertical"
-                android:padding="12dp">
+                android:padding="14dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -308,11 +183,12 @@
                     android:orientation="horizontal">
 
                     <TextView
+                        android:id="@+id/tvHudMode"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:fontFamily="monospace"
-                        android:text="KULAK FISILTISI"
+                        android:text="TR → EN FISILTI"
                         android:textColor="@color/wg_amber"
                         android:textSize="11sp"
                         android:textStyle="bold" />
@@ -331,111 +207,184 @@
                     android:id="@+id/tvWhisperText"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:lineSpacingExtra="2dp"
-                    android:text="Başlat'a bastığınızda sistem sürekli aktif kalır ve size yöneltilen soruları / yabancı konuşmaları fısıldayarak çevirir."
+                    android:layout_marginTop="10dp"
+                    android:lineSpacingExtra="3dp"
+                    android:text="Başlat'a basın — etrafınızda konuşulan Türkçe cümleler anında İngilizce olarak kulaklığınıza fısıldansın."
                     android:textColor="@color/wg_text_primary"
-                    android:textSize="15sp"
+                    android:textSize="18sp"
                     android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvHeardPreview"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:textColor="@color/wg_text_secondary"
+                    android:textSize="12.5sp"
+                    android:visibility="gone" />
 
                 <ProgressBar
                     android:id="@+id/pbAudioLevel"
                     style="?android:attr/progressBarStyleHorizontal"
                     android:layout_width="match_parent"
                     android:layout_height="6dp"
-                    android:layout_marginTop="10dp"
+                    android:layout_marginTop="12dp"
                     android:max="72"
                     android:progress="0"
-                    android:progressTint="@color/wg_emerald"
-                    android:progressBackgroundTint="@color/wg_border" />
+                    android:progressBackgroundTint="@color/wg_border"
+                    android:progressTint="@color/wg_emerald" />
             </LinearLayout>
 
-            <!-- GIANT START / STOP BUTTON -->
+            <!-- GIANT ONE-TAP START / STOP BUTTON -->
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnStartStop"
                 android:layout_width="match_parent"
-                android:layout_height="56dp"
-                android:layout_marginTop="12dp"
-                android:text="BAŞLAT — SÜREKLİ FISILTI"
+                android:layout_height="64dp"
+                android:layout_marginTop="14dp"
+                android:text="BAŞLAT — ETRAFI ÇEVİR"
                 android:textColor="@color/wg_amber_dark"
-                android:textSize="15sp"
+                android:textSize="16sp"
                 android:textStyle="bold"
                 app:backgroundTint="@color/wg_amber"
-                app:cornerRadius="12dp" />
+                app:cornerRadius="14dp" />
 
-            <!-- SECONDARY QUICK CONTROLS -->
+            <!-- TWO ESSENTIAL QUICK BUTTONS -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="10dp"
                 android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnEnrollVoice"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="46dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:text="Sesimi Tanıt (5 sn)"
+                    android:textColor="@color/wg_amber"
+                    android:textSize="12.5sp"
+                    app:cornerRadius="10dp"
+                    app:strokeColor="@color/wg_amber" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnWearerSpeaking"
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="0dp"
                     android:layout_height="46dp"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1.4"
+                    android:layout_weight="1"
                     android:text="Ben Konuşuyorum"
                     android:textColor="@color/wg_text_primary"
                     android:textSize="12.5sp"
                     app:cornerRadius="10dp"
                     app:strokeColor="@color/wg_border" />
+            </LinearLayout>
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnMuteMic"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
-                    android:layout_width="0dp"
-                    android:layout_height="46dp"
-                    android:layout_weight="1"
-                    android:text="Mikrofon"
+            <!-- INLINE 5-SECOND VOICE ENROLLMENT PROGRESS (Only shown while recording) -->
+            <LinearLayout
+                android:id="@+id/layoutEnrollProgress"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_inset"
+                android:orientation="vertical"
+                android:padding="12dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Normal sesinizle okuyun (5 sn):\n&quot;Merhaba, bu benim kendi sesim. Ben konuşurken sistem sessiz kalacak, sadece etrafımdakileri çevirecek.&quot;"
                     android:textColor="@color/wg_text_primary"
-                    android:textSize="12.5sp"
-                    app:cornerRadius="10dp"
-                    app:strokeColor="@color/wg_border" />
+                    android:textSize="12.5sp" />
+
+                <ProgressBar
+                    android:id="@+id/pbEnrollProgress"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="8dp"
+                    android:layout_marginTop="8dp"
+                    android:max="100"
+                    android:progress="0"
+                    android:progressBackgroundTint="@color/wg_border"
+                    android:progressTint="@color/wg_amber" />
+            </LinearLayout>
+
+            <!-- SIMPLE MODE CHIPS -->
+            <HorizontalScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:scrollbars="none">
+
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/chipGroupMode"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    app:selectionRequired="true"
+                    app:singleSelection="true">
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipModeTrToEn"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="true"
+                        android:text="TR → EN (Her Şeyi Çevir)" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipModeBilingual"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="TR ↔ EN (Çift Yönlü)" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipModeStrict"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Sadece Bana Sorulursa" />
+                </com.google.android.material.chip.ChipGroup>
+            </HorizontalScrollView>
+
+            <!-- INLINE EARPIECE VOLUME SLIDER -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Kulaklık Sesi"
+                    android:textColor="@color/wg_text_secondary"
+                    android:textSize="12sp" />
+
+                <SeekBar
+                    android:id="@+id/sbVolume"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="8dp"
+                    android:layout_weight="1"
+                    android:max="150"
+                    android:progress="90" />
+
+                <TextView
+                    android:id="@+id/tvVolumeVal"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:text="%90"
+                    android:textColor="@color/wg_text_primary"
+                    android:textSize="12sp" />
             </LinearLayout>
         </LinearLayout>
 
-        <!-- MODE SELECTOR CHIPS -->
-        <HorizontalScrollView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:scrollbars="none">
-
-            <com.google.android.material.chip.ChipGroup
-                android:id="@+id/chipGroupMode"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                app:selectionRequired="true"
-                app:singleSelection="true">
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chipModePrompter"
-                    style="@style/Widget.Material3.Chip.Filter"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:checked="true"
-                    android:text="TR → EN Fısıltı" />
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chipModeTranslate"
-                    style="@style/Widget.Material3.Chip.Filter"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Çift Yönlü (TR ↔ EN)" />
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chipModeStrict"
-                    style="@style/Widget.Material3.Chip.Filter"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Sadece Bana Sorulursa" />
-            </com.google.android.material.chip.ChipGroup>
-        </HorizontalScrollView>
-
-        <!-- LIVE TRANSCRIPT & DEMO SIMULATOR CARD -->
+        <!-- 4. RECENT TRANSLATIONS FEED -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -454,17 +403,17 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Canlı Akış &amp; Kulaklık Testi"
+                    android:text="Son Çeviriler"
                     android:textColor="@color/wg_text_primary"
-                    android:textSize="14sp"
+                    android:textSize="13.5sp"
                     android:textStyle="bold" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnDemoWhisper"
                     style="@style/Widget.Material3.Button.TextButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:text="Demo Fısıltı Testi"
+                    android:layout_height="34dp"
+                    android:text="Kulaklık Testi"
                     android:textColor="@color/wg_amber"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -473,56 +422,66 @@
                 android:id="@+id/tvFeedLog"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="4dp"
                 android:background="@drawable/bg_inset"
                 android:fontFamily="monospace"
                 android:maxLines="12"
-                android:minLines="4"
+                android:minLines="3"
                 android:padding="10dp"
-                android:text="Ortam konuşmaları ve kulak fısıltıları burada akacaktır. API anahtarı girmeden 'Demo Fısıltı Testi'ne dokunup kulaklığınızda deneyebilirsiniz."
+                android:text="Etrafınızda konuşulan cümleler ve kulaklığınıza fısıldanan İngilizce çeviriler burada görünecek."
                 android:textColor="@color/wg_text_secondary"
                 android:textSize="11.5sp" />
         </LinearLayout>
 
-        <!-- SETTINGS & API CONNECTION CARD -->
+        <!-- 5. COLLAPSIBLE SETTINGS DRAWER (Hidden by default for clean UI!) -->
         <LinearLayout
+            android:id="@+id/panelSettings"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:layout_marginBottom="20dp"
             android:background="@drawable/bg_card"
             android:orientation="vertical"
-            android:padding="14dp">
+            android:padding="14dp"
+            android:visibility="gone">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Bağlantı, Yönelim &amp; Arka Plan Ayarları"
+                android:text="Gelişmiş Ayarlar"
                 android:textColor="@color/wg_text_primary"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
-            <!-- API Key -->
-            <TextView
-                android:layout_width="wrap_content"
+            <!-- API Key Manage Row -->
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:text="Gemini API Anahtarı (Google AI Studio)"
-                android:textColor="@color/wg_text_secondary"
-                android:textSize="12sp" />
-
-            <EditText
-                android:id="@+id/etApiKey"
-                android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:layout_marginTop="4dp"
                 android:background="@drawable/bg_inset"
-                android:hint="AIza..."
-                android:inputType="textPassword"
-                android:paddingHorizontal="10dp"
-                android:textColor="@color/wg_text_primary"
-                android:textColorHint="@color/wg_text_muted"
-                android:textSize="13sp" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="10dp">
+
+                <TextView
+                    android:id="@+id/tvSettingsApiStatus"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="API Anahtarı: Girilmemiş"
+                    android:textColor="@color/wg_text_secondary"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSettingsApiKey"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:text="Değiştir"
+                    android:textSize="11.5sp"
+                    app:cornerRadius="8dp"
+                    app:strokeColor="@color/wg_border" />
+            </LinearLayout>
 
             <!-- Model & Voice -->
             <LinearLayout
@@ -548,7 +507,7 @@
                     <Spinner
                         android:id="@+id/spModel"
                         android:layout_width="match_parent"
-                        android:layout_height="42dp"
+                        android:layout_height="40dp"
                         android:layout_marginTop="4dp"
                         android:background="@drawable/bg_inset" />
                 </LinearLayout>
@@ -569,121 +528,7 @@
                     <Spinner
                         android:id="@+id/spVoice"
                         android:layout_width="match_parent"
-                        android:layout_height="42dp"
-                        android:layout_marginTop="4dp"
-                        android:background="@drawable/bg_inset" />
-                </LinearLayout>
-            </LinearLayout>
-
-            <!-- Wearer Name & Aliases -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:orientation="horizontal">
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Adın (Hitap Taraması)"
-                        android:textColor="@color/wg_text_secondary"
-                        android:textSize="12sp" />
-
-                    <EditText
-                        android:id="@+id/etWearerName"
-                        android:layout_width="match_parent"
-                        android:layout_height="42dp"
-                        android:layout_marginTop="4dp"
-                        android:background="@drawable/bg_inset"
-                        android:hint="Örn: Ahmet"
-                        android:inputType="textPersonName"
-                        android:paddingHorizontal="10dp"
-                        android:textColor="@color/wg_text_primary"
-                        android:textColorHint="@color/wg_text_muted"
-                        android:textSize="13sp" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Diğer Hitaplar"
-                        android:textColor="@color/wg_text_secondary"
-                        android:textSize="12sp" />
-
-                    <EditText
-                        android:id="@+id/etWearerAliases"
-                        android:layout_width="match_parent"
-                        android:layout_height="42dp"
-                        android:layout_marginTop="4dp"
-                        android:background="@drawable/bg_inset"
-                        android:hint="Hocam, Bey..."
-                        android:inputType="text"
-                        android:paddingHorizontal="10dp"
-                        android:textColor="@color/wg_text_primary"
-                        android:textColorHint="@color/wg_text_muted"
-                        android:textSize="13sp" />
-                </LinearLayout>
-            </LinearLayout>
-
-            <!-- Sensitivity & Native Language -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:orientation="horizontal">
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1.1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Bana mı Soruldu? Filtresi"
-                        android:textColor="@color/wg_text_secondary"
-                        android:textSize="12sp" />
-
-                    <Spinner
-                        android:id="@+id/spSensitivity"
-                        android:layout_width="match_parent"
-                        android:layout_height="42dp"
-                        android:layout_marginTop="4dp"
-                        android:background="@drawable/bg_inset" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="0.9"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Fısıltı Dili"
-                        android:textColor="@color/wg_text_secondary"
-                        android:textSize="12sp" />
-
-                    <Spinner
-                        android:id="@+id/spNativeLang"
-                        android:layout_width="match_parent"
-                        android:layout_height="42dp"
+                        android:layout_height="40dp"
                         android:layout_marginTop="4dp"
                         android:background="@drawable/bg_inset" />
                 </LinearLayout>
@@ -694,7 +539,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:text="Aktif Ortam / Rol Notu (Opsiyonel)"
+                android:text="Ortam / Konu Notu (İsteğe Bağlı)"
                 android:textColor="@color/wg_text_secondary"
                 android:textSize="12sp" />
 
@@ -704,19 +549,18 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
                 android:background="@drawable/bg_inset"
-                android:hint="Örn: Yurt dışı iş toplantısındayım, yazılım ekibi lideriyim."
-                android:inputType="textMultiLine"
-                android:minLines="2"
+                android:hint="Örn: İş toplantısı, yazılım terimleri..."
+                android:inputType="text"
                 android:padding="10dp"
                 android:textColor="@color/wg_text_primary"
                 android:textColorHint="@color/wg_text_muted"
                 android:textSize="13sp" />
 
-            <!-- Sliders: Whisper Volume & Noise Gate -->
+            <!-- Noise Gate Slider -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="10dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
@@ -724,39 +568,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Kulaklık Fısıltı Ses Seviyesi"
-                    android:textColor="@color/wg_text_secondary"
-                    android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/tvVolumeVal"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:text="%85"
-                    android:textColor="@color/wg_text_primary"
-                    android:textSize="12sp" />
-            </LinearLayout>
-
-            <SeekBar
-                android:id="@+id/sbVolume"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:max="150"
-                android:progress="85" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Akustik Gürültü Kapısı"
+                    android:text="Ortam Ses Hassasiyeti (Gürültü Kapısı)"
                     android:textColor="@color/wg_text_secondary"
                     android:textSize="12sp" />
 
@@ -765,7 +577,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="monospace"
-                    android:text="-46 dB"
+                    android:text="-54 dB"
                     android:textColor="@color/wg_text_primary"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -775,8 +587,9 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:max="40"
-                android:progress="18" />
+                android:progress="10" />
 
+            <!-- Own-Voice Threshold Slider -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -797,7 +610,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="monospace"
-                    android:text="%78"
+                    android:text="%82"
                     android:textColor="@color/wg_text_primary"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -806,53 +619,17 @@
                 android:id="@+id/sbVoiceThreshold"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:max="32"
-                android:progress="18" />
+                android:max="30"
+                android:progress="17" />
 
-            <!-- Switches -->
-            <com.google.android.material.switchmaterial.SwitchMaterial
-                android:id="@+id/swOtherTrToEn"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:checked="true"
-                android:text="Başkası Türkçe konuşursa İngilizce prompt fısılda"
-                android:textColor="@color/wg_text_primary"
-                android:textSize="13sp" />
-
+            <!-- Clean Switches -->
             <com.google.android.material.switchmaterial.SwitchMaterial
                 android:id="@+id/swVoiceIdEnabled"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
                 android:checked="true"
                 android:text="Kendi sesimi otomatik tanı ve çevirme"
-                android:textColor="@color/wg_text_primary"
-                android:textSize="13sp" />
-
-            <com.google.android.material.switchmaterial.SwitchMaterial
-                android:id="@+id/swProactiveAudio"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:checked="false"
-                android:text="Native Proactive Audio (Sadece yapay zekâya hitapta aç)"
-                android:textColor="@color/wg_text_primary"
-                android:textSize="13sp" />
-
-            <com.google.android.material.switchmaterial.SwitchMaterial
-                android:id="@+id/swReplyInForeign"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:checked="true"
-                android:text="Hazır cevabı karşı tarafın dilinde fısılda"
-                android:textColor="@color/wg_text_primary"
-                android:textSize="13sp" />
-
-            <com.google.android.material.switchmaterial.SwitchMaterial
-                android:id="@+id/swCameraEnabled"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:checked="true"
-                android:text="Kamera ile Göz Teması Taraması (Sadece 'Bana mı Soruldu?' için)"
                 android:textColor="@color/wg_text_primary"
                 android:textSize="13sp" />
 
@@ -861,7 +638,16 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:checked="false"
-                android:text="Bluetooth Kulaklık Mikrofonunu Kullan (SCO)"
+                android:text="Bluetooth Kulaklık Mikrofonu Kullan (SCO)"
+                android:textColor="@color/wg_text_primary"
+                android:textSize="13sp" />
+
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/swCameraEnabled"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:checked="false"
+                android:text="Kamera Göz Teması Taraması (İsteğe Bağlı)"
                 android:textColor="@color/wg_text_primary"
                 android:textSize="13sp" />
 
@@ -870,7 +656,7 @@
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="match_parent"
                 android:layout_height="44dp"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="8dp"
                 android:text="Pil Optimizasyonunu Kapat (Kesintisiz Arka Plan)"
                 android:textColor="@color/wg_amber"
                 android:textSize="12sp"

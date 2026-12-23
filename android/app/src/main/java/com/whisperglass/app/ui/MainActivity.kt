@@ -36,7 +36,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.whisperglass.app.R
 import com.whisperglass.app.audio.WearerVoiceMatcher
 import com.whisperglass.app.config.ConfigStore
-import com.whisperglass.app.config.GateSensitivity
 import com.whisperglass.app.config.WhisperConfig
 import com.whisperglass.app.config.WhisperMode
 import com.whisperglass.app.databinding.ActivityMainBinding
@@ -61,6 +60,7 @@ class MainActivity : AppCompatActivity() {
     private var config: WhisperConfig = WhisperConfig()
     private var isPopulatingUi = false
     private var isEnrollingVoice = false
+    private var settingsVisible = false
 
     private val cameraExecutor = Executors.newSingleThreadExecutor()
     private var cameraProvider: ProcessCameraProvider? = null
@@ -71,8 +71,6 @@ class MainActivity : AppCompatActivity() {
     private var ttsReady = false
     private var demoIndex = 0
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-
-    private val nativeLanguages = listOf("Türkçe", "İngilizce", "Almanca", "Fransızca", "İspanyolca", "Arapça")
 
     private val startPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -114,7 +112,7 @@ class MainActivity : AppCompatActivity() {
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 ttsReady = true
-                tts?.setSpeechRate(1.06f)
+                tts?.setSpeechRate(1.04f)
             }
         }
     }
@@ -125,32 +123,23 @@ class MainActivity : AppCompatActivity() {
             android.R.layout.simple_spinner_dropdown_item,
             items
         )
-
         binding.spModel.adapter = makeAdapter(PromptEngine.SUPPORTED_MODELS)
         binding.spVoice.adapter = makeAdapter(PromptEngine.PRESET_VOICES)
-        binding.spSensitivity.adapter = makeAdapter(GateSensitivity.entries.map { it.label })
-        binding.spNativeLang.adapter = makeAdapter(nativeLanguages)
     }
 
     private fun populateUiFromConfig() {
         isPopulatingUi = true
 
-        binding.etApiKey.setText(config.apiKey)
-        binding.etWearerName.setText(config.wearerName)
-        binding.etWearerAliases.setText(config.wearerAliases)
         binding.etContextNote.setText(config.contextNote)
-
         binding.spModel.setSelection(PromptEngine.SUPPORTED_MODELS.indexOf(config.model).coerceAtLeast(0))
         binding.spVoice.setSelection(PromptEngine.PRESET_VOICES.indexOf(config.voiceName).coerceAtLeast(0))
-        binding.spSensitivity.setSelection(GateSensitivity.entries.indexOf(config.sensitivity).coerceAtLeast(0))
-        binding.spNativeLang.setSelection(nativeLanguages.indexOf(config.nativeLang).coerceAtLeast(0))
 
         when (config.mode) {
-            WhisperMode.TR_TO_EN -> binding.chipModePrompter.isChecked = true
-            WhisperMode.BILINGUAL -> binding.chipModeTranslate.isChecked = true
+            WhisperMode.TR_TO_EN -> binding.chipModeTrToEn.isChecked = true
+            WhisperMode.BILINGUAL -> binding.chipModeBilingual.isChecked = true
             WhisperMode.STRICT_GATE -> binding.chipModeStrict.isChecked = true
         }
-        binding.tvHudMode.text = "MOD: ${config.mode.shortLabel}"
+        binding.tvHudMode.text = "${config.mode.shortLabel} FISILTI"
 
         val volPct = (config.whisperVolume * 100).toInt().coerceIn(0, 150)
         binding.sbVolume.progress = volPct
@@ -160,63 +149,46 @@ class MainActivity : AppCompatActivity() {
         binding.sbNoiseGate.progress = gateProgress
         binding.tvNoiseGateVal.text = "${config.noiseGateDb} dB"
 
-        val thresholdPct = (config.voiceMatchThreshold * 100).toInt().coerceIn(60, 92)
-        binding.sbVoiceThreshold.progress = thresholdPct - 60
+        val thresholdPct = (config.voiceMatchThreshold * 100).toInt().coerceIn(65, 95)
+        binding.sbVoiceThreshold.progress = thresholdPct - 65
         binding.tvVoiceThresholdVal.text = "%$thresholdPct"
 
-        binding.swOtherTrToEn.isChecked = config.translateOtherTurkishToEnglish
         binding.swVoiceIdEnabled.isChecked = config.voiceIdEnabled
-        binding.swProactiveAudio.isChecked = config.proactiveAudio
-        binding.swReplyInForeign.isChecked = config.replyInForeign
-        binding.swCameraEnabled.isChecked = config.cameraEnabled
         binding.swBluetoothSco.isChecked = config.useBluetoothSco
+        binding.swCameraEnabled.isChecked = config.cameraEnabled
+        binding.cameraContainer.visibility = if (config.cameraEnabled) View.VISIBLE else View.GONE
 
-        updateApiKeyBanner()
-        updateVoiceEnrollCard()
+        updateApiKeyUi()
+        updateVoiceEnrollButton()
         isPopulatingUi = false
     }
 
-    private fun updateApiKeyBanner() {
+    private fun updateApiKeyUi() {
         val hasKey = config.apiKey.isNotBlank()
+        // Auto-hide top banner once API key is saved -> clean, distraction-free home screen!
+        binding.cardApiKeyBanner.visibility = if (hasKey) View.GONE else View.VISIBLE
         if (hasKey) {
             val masked = if (config.apiKey.length > 8) {
                 "${config.apiKey.take(6)}••••${config.apiKey.takeLast(4)}"
-            } else {
-                "••••••••"
-            }
-            binding.tvApiKeyBannerTitle.text = "Gemini API Anahtarı Kayıtlı ✓"
-            binding.tvApiKeyBannerTitle.setTextColor(getColor(R.color.wg_emerald))
-            binding.tvApiKeyBannerSub.text = "Aktif anahtar: $masked (cihazda kayıtlı)"
-            binding.btnOpenApiKeyDialog.text = "Değiştir"
-            binding.btnOpenApiKeyDialog.setBackgroundColor(getColor(R.color.wg_elevated))
-            binding.btnOpenApiKeyDialog.setTextColor(getColor(R.color.wg_text_primary))
+            } else "••••••••"
+            binding.tvSettingsApiStatus.text = "API Anahtarı Kayıtlı ✓ ($masked)"
+            binding.tvSettingsApiStatus.setTextColor(getColor(R.color.wg_emerald))
         } else {
-            binding.tvApiKeyBannerTitle.text = "Gemini API Anahtarı Gerekli"
-            binding.tvApiKeyBannerTitle.setTextColor(getColor(R.color.wg_amber))
-            binding.tvApiKeyBannerSub.text = "Başlamak için dokunup ücretsiz AI Studio anahtarı ekleyin"
-            binding.btnOpenApiKeyDialog.text = "API Ekle"
-            binding.btnOpenApiKeyDialog.setBackgroundColor(getColor(R.color.wg_amber))
-            binding.btnOpenApiKeyDialog.setTextColor(getColor(R.color.wg_amber_dark))
+            binding.tvSettingsApiStatus.text = "API Anahtarı: Girilmemiş"
+            binding.tvSettingsApiStatus.setTextColor(getColor(R.color.wg_amber))
         }
     }
 
-    private fun updateVoiceEnrollCard() {
+    private fun updateVoiceEnrollButton() {
         val enrolled = voiceMatcher.hasProfile()
         if (enrolled) {
-            val frames = voiceMatcher.getProfile()?.voicedFrames ?: 0
-            binding.tvVoiceEnrollTitle.text = "Ses Profilin Kayıtlı ✓ (Kendi Sesin Çevrilmez)"
-            binding.tvVoiceEnrollTitle.setTextColor(getColor(R.color.wg_emerald))
-            binding.tvVoiceEnrollSub.text = "Ses izi aktif ($frames çerçeve) · Başkası Türkçe konuşursa İngilizce prompt fısıldar"
-            binding.btnEnrollVoice.text = "Yenile"
-            binding.btnEnrollVoice.setBackgroundColor(getColor(R.color.wg_elevated))
-            binding.btnEnrollVoice.setTextColor(getColor(R.color.wg_text_primary))
+            binding.btnEnrollVoice.text = "Ses İzi ✓"
+            binding.btnEnrollVoice.setTextColor(getColor(R.color.wg_emerald))
+            binding.btnEnrollVoice.strokeColor = android.content.res.ColorStateList.valueOf(getColor(R.color.wg_emerald))
         } else {
-            binding.tvVoiceEnrollTitle.text = "Kendi Sesini Tanıt (5 sn)"
-            binding.tvVoiceEnrollTitle.setTextColor(getColor(R.color.wg_amber))
-            binding.tvVoiceEnrollSub.text = "Kendi sözlerin çevrilmesin, sadece başkaları konuşunca çevirsin"
-            binding.btnEnrollVoice.text = "Sesimi Tanıt"
-            binding.btnEnrollVoice.setBackgroundColor(getColor(R.color.wg_amber))
-            binding.btnEnrollVoice.setTextColor(getColor(R.color.wg_amber_dark))
+            binding.btnEnrollVoice.text = "Sesimi Tanıt (5 sn)"
+            binding.btnEnrollVoice.setTextColor(getColor(R.color.wg_amber))
+            binding.btnEnrollVoice.strokeColor = android.content.res.ColorStateList.valueOf(getColor(R.color.wg_amber))
         }
     }
 
@@ -225,14 +197,14 @@ class MainActivity : AppCompatActivity() {
         if (voiceMatcher.hasProfile()) {
             AlertDialog.Builder(this)
                 .setTitle("Kişisel Ses Profili")
-                .setMessage("Ses profiliniz kayıtlı. Yeniden 5 saniyelik kayıt almak mı yoksa profili silmek mi istersiniz?")
-                .setPositiveButton("Yeniden Kaydet (5 sn)") { _, _ -> requestEnrollVoice() }
+                .setMessage("Ses profiliniz kayıtlı. Kendi sözleriniz çevrilmez.\nYeniden kayıt almak mı yoksa profili silmek mi istersiniz?")
+                .setPositiveButton("Yeniden Tanıt (5 sn)") { _, _ -> requestEnrollVoice() }
                 .setNeutralButton("Profili Sil") { _, _ ->
                     voiceMatcher.clearProfile()
-                    updateVoiceEnrollCard()
+                    updateVoiceEnrollButton()
                     Toast.makeText(this, "Ses profili silindi.", Toast.LENGTH_SHORT).show()
                 }
-                .setNegativeButton("İptal", null)
+                .setNegativeButton("Kapat", null)
                 .show()
         } else {
             requestEnrollVoice()
@@ -260,7 +232,7 @@ class MainActivity : AppCompatActivity() {
         binding.layoutEnrollProgress.visibility = View.VISIBLE
         binding.pbEnrollProgress.progress = 0
         binding.btnEnrollVoice.isEnabled = false
-        binding.btnEnrollVoice.text = "Dinliyor..."
+        binding.btnEnrollVoice.text = "Dinleniyor..."
 
         lifecycleScope.launch {
             val enrolledProfile = withContext(Dispatchers.IO) {
@@ -274,7 +246,7 @@ class MainActivity : AppCompatActivity() {
                 )
                 val recBuf = maxOf(minBuf * 2, 6400)
                 val recorder = AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
                     sampleRate,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
@@ -286,7 +258,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val out = ByteArrayOutputStream(totalBytes)
-                val chunk = ByteArray(3200) // 100 ms
+                val chunk = ByteArray(3200)
                 try {
                     recorder.startRecording()
                     while (out.size() < totalBytes) {
@@ -313,23 +285,15 @@ class MainActivity : AppCompatActivity() {
             isEnrollingVoice = false
             binding.layoutEnrollProgress.visibility = View.GONE
             binding.btnEnrollVoice.isEnabled = true
-            updateVoiceEnrollCard()
+            updateVoiceEnrollButton()
 
             if (enrolledProfile != null) {
-                Toast.makeText(
-                    this@MainActivity,
-                    "Sesiniz başarıyla tanımlandı! Artık kendi söyledikleriniz çevrilmeyecek.",
-                    Toast.LENGTH_LONG
-                ).show()
+                Toast.makeText(this@MainActivity, "Sesiniz kaydedildi ✓ Artık kendi sözleriniz çevrilmeyecek.", Toast.LENGTH_LONG).show()
                 if (wasRunning && config.apiKey.isNotBlank()) {
                     launchContinuousService()
                 }
             } else {
-                Toast.makeText(
-                    this@MainActivity,
-                    "Yeterli ses algılanamadı. Lütfen normal sesinizle 5 saniye boyunca konuşarak tekrar deneyin.",
-                    Toast.LENGTH_LONG
-                ).show()
+                Toast.makeText(this@MainActivity, "Ses çok kısık kaldı. Normal sesle 5 sn konuşarak tekrar deneyin.", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -342,7 +306,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val info = android.widget.TextView(this).apply {
-            text = "1) Aşağıdan Google AI Studio'yu açıp ücretsiz API anahtarı oluşturun.\n2) Anahtarı kopyalayıp buraya yapıştırın (telefonda kalıcı saklanır)."
+            text = "1) Aşağıdan Google AI Studio'yu açıp ücretsiz API anahtarı oluşturun.\n2) Kopyalayıp buraya yapıştırın (telefonda kalıcı saklanır)."
             setTextColor(getColor(R.color.wg_text_secondary))
             textSize = 12.5f
         }
@@ -384,11 +348,8 @@ class MainActivity : AppCompatActivity() {
         ).apply {
             text = "Panodan Yapıştır"
             textSize = 12f
-            layoutParams = android.widget.LinearLayout.LayoutParams(
-                0,
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
-                1f
-            ).apply { marginEnd = (6 * resources.displayMetrics.density).toInt() }
+            layoutParams = android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { marginEnd = (6 * resources.displayMetrics.density).toInt() }
             setOnClickListener {
                 val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
                 val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString()?.trim()
@@ -409,16 +370,12 @@ class MainActivity : AppCompatActivity() {
         ).apply {
             text = "Anahtar Al"
             textSize = 12f
-            layoutParams = android.widget.LinearLayout.LayoutParams(
-                0,
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
-                1f
-            )
+            layoutParams = android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener {
                 try {
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey")))
                 } catch (_: Throwable) {
-                    Toast.makeText(this@MainActivity, "aistudio.google.com/apikey adresini tarayıcıda açın.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@MainActivity, "aistudio.google.com/apikey adresini açın.", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -434,13 +391,10 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this, "API anahtarı boş bırakıldı.", Toast.LENGTH_SHORT).show()
                     return@setPositiveButton
                 }
-                isPopulatingUi = true
-                binding.etApiKey.setText(entered)
-                isPopulatingUi = false
                 config = config.copy(apiKey = entered)
                 saveConfig()
-                updateApiKeyBanner()
-                Toast.makeText(this, "API anahtarı kaydedildi.", Toast.LENGTH_SHORT).show()
+                updateApiKeyUi()
+                Toast.makeText(this, "API anahtarı kaydedildi ✓", Toast.LENGTH_SHORT).show()
                 if (startAfterSave) {
                     requestPermissionsAndStart()
                 }
@@ -452,24 +406,25 @@ class MainActivity : AppCompatActivity() {
     private fun saveConfig(updateLiveTuning: Boolean = false) {
         if (isPopulatingUi) return
         ConfigStore.save(this, config)
-        updateApiKeyBanner()
         if (updateLiveTuning) {
             WhisperForegroundService.updateTuning(this)
         }
     }
 
     private fun bindControls() {
-        binding.btnOpenApiKeyDialog.setOnClickListener {
-            showApiKeyDialog(startAfterSave = config.apiKey.isBlank())
-        }
-        binding.cardApiKeyBanner.setOnClickListener {
-            showApiKeyDialog(startAfterSave = config.apiKey.isBlank())
-        }
-
-        binding.btnEnrollVoice.setOnClickListener {
-            handleEnrollButtonClick()
+        // Collapsible Settings Drawer toggle
+        binding.btnToggleSettings.setOnClickListener {
+            settingsVisible = !settingsVisible
+            binding.panelSettings.visibility = if (settingsVisible) View.VISIBLE else View.GONE
+            binding.btnToggleSettings.text = if (settingsVisible) "Kapat" else "Ayarlar"
         }
 
+        // API Key buttons (top banner + settings drawer)
+        binding.btnOpenApiKeyDialog.setOnClickListener { showApiKeyDialog(startAfterSave = true) }
+        binding.cardApiKeyBanner.setOnClickListener { showApiKeyDialog(startAfterSave = true) }
+        binding.btnSettingsApiKey.setOnClickListener { showApiKeyDialog(startAfterSave = false) }
+
+        // Main Start / Stop
         binding.btnStartStop.setOnClickListener {
             if (WhisperStateBus.state.value.isRunning) {
                 WhisperForegroundService.stop(this)
@@ -479,110 +434,48 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.btnWearerSpeaking.setOnClickListener {
-            WhisperForegroundService.toggleWearerSpeaking(this)
-        }
+        // Voice Enrollment & Manual Mute
+        binding.btnEnrollVoice.setOnClickListener { handleEnrollButtonClick() }
+        binding.btnWearerSpeaking.setOnClickListener { WhisperForegroundService.toggleWearerSpeaking(this) }
 
-        binding.btnMuteMic.setOnClickListener {
-            WhisperForegroundService.toggleMicMute(this)
-        }
-
+        // Mode chips (auto-restarts session seamlessly if already running so new mode takes effect right away!)
         binding.chipGroupMode.setOnCheckedStateChangeListener { _, checkedIds ->
             val id = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
             val mode = when (id) {
-                R.id.chipModeTranslate -> WhisperMode.BILINGUAL
+                R.id.chipModeBilingual -> WhisperMode.BILINGUAL
                 R.id.chipModeStrict -> WhisperMode.STRICT_GATE
                 else -> WhisperMode.TR_TO_EN
             }
+            if (config.mode == mode) return@setOnCheckedStateChangeListener
             config = config.copy(mode = mode)
-            binding.tvHudMode.text = "MOD: ${mode.shortLabel}"
+            binding.tvHudMode.text = "${mode.shortLabel} FISILTI"
             saveConfig()
+            if (WhisperStateBus.state.value.isRunning) {
+                WhisperForegroundService.start(this)
+                Toast.makeText(this, "Mod güncellendi: ${mode.label}", Toast.LENGTH_SHORT).show()
+            }
         }
 
+        // Quick Demo Whisper Test
         binding.btnDemoWhisper.setOnClickListener {
             val sc = PromptEngine.DEMO_SCENARIOS[demoIndex % PromptEngine.DEMO_SCENARIOS.size]
             demoIndex++
             val ts = timeFmt.format(Date())
-
-            WhisperStateBus.appendEntry(
-                TranscriptEntry(isWhisper = false, label = "DEMO ORTAM", text = sc.ambient, timestamp = ts)
-            )
-
+            WhisperStateBus.appendEntry(TranscriptEntry(isWhisper = false, label = "TEST", text = sc.ambient, timestamp = ts))
             if (sc.directedToWearer && sc.whisperText != null) {
-                WhisperStateBus.appendEntry(
-                    TranscriptEntry(
-                        isWhisper = true,
-                        label = "DEMO · ${sc.verdict}",
-                        text = sc.whisperText,
-                        timestamp = ts
-                    )
-                )
-                WhisperStateBus.update {
-                    it.copy(
-                        latestWhisper = sc.whisperText,
-                        statusDetail = "${sc.verdict} · ${sc.visualCue}"
-                    )
-                }
+                WhisperStateBus.appendEntry(TranscriptEntry(isWhisper = true, label = sc.verdict, text = sc.whisperText, timestamp = ts))
+                WhisperStateBus.update { it.copy(latestWhisper = sc.whisperText) }
                 if (ttsReady) {
-                    val loc = if (sc.whisperLang.startsWith("en")) Locale.US else Locale("tr", "TR")
-                    tts?.language = loc
+                    tts?.language = if (sc.whisperLang.startsWith("en")) Locale.US else Locale("tr", "TR")
                     tts?.speak(sc.whisperText, TextToSpeech.QUEUE_FLUSH, null, "demo_$demoIndex")
                 }
             } else {
-                WhisperStateBus.appendEntry(
-                    TranscriptEntry(
-                        isWhisper = false,
-                        label = sc.verdict,
-                        text = "Kulağa ses verilmedi (${sc.visualCue})",
-                        timestamp = ts
-                    )
-                )
-                WhisperStateBus.update {
-                    it.copy(
-                        latestWhisper = "[SESSİZ] ${sc.title} — ${sc.verdict}",
-                        statusDetail = "${sc.verdict} · %${sc.confidencePct}"
-                    )
-                }
+                WhisperStateBus.appendEntry(TranscriptEntry(isWhisper = false, label = sc.verdict, text = "Sessiz kaldı (${sc.visualCue})", timestamp = ts))
+                WhisperStateBus.update { it.copy(latestWhisper = "[SESSİZ] ${sc.verdict}") }
             }
         }
 
-        val simpleWatcher = object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: Editable?) {
-                if (isPopulatingUi) return
-                config = config.copy(
-                    apiKey = binding.etApiKey.text?.toString()?.trim() ?: "",
-                    wearerName = binding.etWearerName.text?.toString()?.trim()?.ifEmpty { "Kullanıcı" } ?: "Kullanıcı",
-                    wearerAliases = binding.etWearerAliases.text?.toString() ?: "",
-                    contextNote = binding.etContextNote.text?.toString() ?: ""
-                )
-                saveConfig()
-            }
-        }
-        binding.etApiKey.addTextChangedListener(simpleWatcher)
-        binding.etWearerName.addTextChangedListener(simpleWatcher)
-        binding.etWearerAliases.addTextChangedListener(simpleWatcher)
-        binding.etContextNote.addTextChangedListener(simpleWatcher)
-
-        val spinnerListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                if (isPopulatingUi) return
-                config = config.copy(
-                    model = PromptEngine.SUPPORTED_MODELS[binding.spModel.selectedItemPosition],
-                    voiceName = PromptEngine.PRESET_VOICES[binding.spVoice.selectedItemPosition],
-                    sensitivity = GateSensitivity.entries[binding.spSensitivity.selectedItemPosition],
-                    nativeLang = nativeLanguages[binding.spNativeLang.selectedItemPosition]
-                )
-                saveConfig()
-            }
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
-        }
-        binding.spModel.onItemSelectedListener = spinnerListener
-        binding.spVoice.onItemSelectedListener = spinnerListener
-        binding.spSensitivity.onItemSelectedListener = spinnerListener
-        binding.spNativeLang.onItemSelectedListener = spinnerListener
-
+        // Volume slider
         binding.sbVolume.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                 binding.tvVolumeVal.text = "%$progress"
@@ -595,6 +488,7 @@ class MainActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(sb: SeekBar?) {}
         })
 
+        // Noise Gate slider (-64 .. -24 dB)
         binding.sbNoiseGate.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                 val db = progress - 64
@@ -608,9 +502,10 @@ class MainActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(sb: SeekBar?) {}
         })
 
+        // Voice Threshold slider (65% .. 95%)
         binding.sbVoiceThreshold.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                val pct = 60 + progress
+                val pct = 65 + progress
                 binding.tvVoiceThresholdVal.text = "%$pct"
                 if (fromUser) {
                     config = config.copy(voiceMatchThreshold = pct / 100f)
@@ -621,50 +516,66 @@ class MainActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(sb: SeekBar?) {}
         })
 
-        binding.swOtherTrToEn.setOnCheckedChangeListener { _, checked ->
-            config = config.copy(translateOtherTurkishToEnglish = checked); saveConfig()
+        // Context note
+        binding.etContextNote.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                if (isPopulatingUi) return
+                config = config.copy(contextNote = s?.toString() ?: "")
+                saveConfig()
+            }
+        })
+
+        // Model & Voice spinners
+        val spinnerListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (isPopulatingUi) return
+                config = config.copy(
+                    model = PromptEngine.SUPPORTED_MODELS[binding.spModel.selectedItemPosition],
+                    voiceName = PromptEngine.PRESET_VOICES[binding.spVoice.selectedItemPosition]
+                )
+                saveConfig()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
+        binding.spModel.onItemSelectedListener = spinnerListener
+        binding.spVoice.onItemSelectedListener = spinnerListener
+
+        // Switches
         binding.swVoiceIdEnabled.setOnCheckedChangeListener { _, checked ->
             config = config.copy(voiceIdEnabled = checked); saveConfig(updateLiveTuning = true)
-        }
-        binding.swProactiveAudio.setOnCheckedChangeListener { _, checked ->
-            config = config.copy(proactiveAudio = checked); saveConfig()
-        }
-        binding.swReplyInForeign.setOnCheckedChangeListener { _, checked ->
-            config = config.copy(replyInForeign = checked); saveConfig()
-        }
-        binding.swCameraEnabled.setOnCheckedChangeListener { _, checked ->
-            config = config.copy(cameraEnabled = checked); saveConfig()
-            if (WhisperStateBus.state.value.isRunning) {
-                if (checked) startCameraPreview() else stopCameraPreview()
-            }
         }
         binding.swBluetoothSco.setOnCheckedChangeListener { _, checked ->
             config = config.copy(useBluetoothSco = checked); saveConfig()
         }
-
-        binding.btnBatteryOpt.setOnClickListener {
-            requestIgnoreBatteryOptimization()
+        binding.swCameraEnabled.setOnCheckedChangeListener { _, checked ->
+            config = config.copy(cameraEnabled = checked); saveConfig()
+            binding.cameraContainer.visibility = if (checked) View.VISIBLE else View.GONE
+            if (WhisperStateBus.state.value.isRunning) {
+                if (checked) startCameraPreview() else stopCameraPreview()
+            }
         }
+
+        binding.btnBatteryOpt.setOnClickListener { requestIgnoreBatteryOptimization() }
     }
 
     @SuppressLint("BatteryLife")
     private fun requestIgnoreBatteryOptimization() {
         val pm = getSystemService(POWER_SERVICE) as PowerManager
         if (pm.isIgnoringBatteryOptimizations(packageName)) {
-            Toast.makeText(this, "Pil optimizasyonu zaten kapalı — arka planda kesintisiz çalışır.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Pil optimizasyonu zaten kapalı ✓", Toast.LENGTH_SHORT).show()
             return
         }
         try {
-            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
                 data = Uri.parse("package:$packageName")
-            }
-            startActivity(intent)
+            })
         } catch (_: Throwable) {
             try {
                 startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             } catch (_: Throwable) {
-                Toast.makeText(this, "Ayarlar > Pil bölümünden WhisperGlass için kısıtlamasız seçin.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Ayarlar > Pil kısmından WhisperGlass için kısıtlamasız seçin.", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -724,14 +635,11 @@ class MainActivity : AppCompatActivity() {
                 val preview = Preview.Builder().build().also {
                     it.setSurfaceProvider(binding.cameraPreview.surfaceProvider)
                 }
-
                 val analysis = ImageAnalysis.Builder()
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
                     .also { analyzer ->
-                        analyzer.setAnalyzer(cameraExecutor) { image ->
-                            processCameraFrame(image)
-                        }
+                        analyzer.setAnalyzer(cameraExecutor) { image -> processCameraFrame(image) }
                     }
 
                 val selector = if (provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
@@ -739,22 +647,15 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     CameraSelector.DEFAULT_FRONT_CAMERA
                 }
-
                 provider.bindToLifecycle(this, selector, preview, analysis)
-                binding.viewfinderStandby.visibility = View.GONE
             } catch (_: Throwable) {
-                binding.tvCamStats.text = "KAMERA: SADECE SES"
             }
         }, ContextCompat.getMainExecutor(this))
     }
 
     private fun stopCameraPreview() {
-        try {
-            cameraProvider?.unbindAll()
-        } catch (_: Throwable) {}
+        try { cameraProvider?.unbindAll() } catch (_: Throwable) {}
         cameraProvider = null
-        binding.viewfinderStandby.visibility = View.VISIBLE
-        binding.tvCamStats.text = "KAMERA: KAPALI"
     }
 
     private fun processCameraFrame(image: ImageProxy) {
@@ -779,7 +680,6 @@ class MainActivity : AppCompatActivity() {
                     sig[idx++] = if (pos < yBuf.limit()) (yBuf.get(pos).toInt() and 0xFF) else 0
                 }
             }
-
             val prev = lastLumaSignature
             var avgDiff = 100
             if (prev != null) {
@@ -787,45 +687,28 @@ class MainActivity : AppCompatActivity() {
                 for (i in sig.indices) sum += abs(sig[i] - prev[i])
                 avgDiff = sum / sig.size
             }
-
-            val stale = (now - lastFrameSentAt) > 4200L
-            if (avgDiff < 5 && !stale) {
-                WhisperStateBus.update { it.copy(framesSkipped = it.framesSkipped + 1) }
-                return
-            }
+            if (avgDiff < 5 && (now - lastFrameSentAt) <= 4200L) return
 
             lastLumaSignature = sig
-            val jpeg = imageProxyToCompactJpeg(image, 512, 65) ?: return
+            val rawBitmap = image.toBitmap()
+            val rotation = image.imageInfo.rotationDegrees
+            val scale = minOf(1f, 512f / maxOf(rawBitmap.width, rawBitmap.height).toFloat())
+            val matrix = android.graphics.Matrix().apply {
+                if (scale < 1f) postScale(scale, scale)
+                if (rotation != 0) postRotate(rotation.toFloat())
+            }
+            val transformed = android.graphics.Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
+            if (transformed !== rawBitmap) rawBitmap.recycle()
+            val out = ByteArrayOutputStream()
+            transformed.compress(android.graphics.Bitmap.CompressFormat.JPEG, 65, out)
+            transformed.recycle()
+
             lastFrameSentAt = now
-            WhisperForegroundService.sendCameraFrame(jpeg)
+            WhisperForegroundService.sendCameraFrame(out.toByteArray())
         } catch (_: Throwable) {
         } finally {
             image.close()
         }
-    }
-
-    private fun imageProxyToCompactJpeg(image: ImageProxy, maxDim: Int, quality: Int): ByteArray? {
-        val rawBitmap = image.toBitmap()
-        val rotation = image.imageInfo.rotationDegrees
-        val scale = minOf(1f, maxDim.toFloat() / maxOf(rawBitmap.width, rawBitmap.height).toFloat())
-        val matrix = android.graphics.Matrix().apply {
-            if (scale < 1f) postScale(scale, scale)
-            if (rotation != 0) postRotate(rotation.toFloat())
-        }
-        val transformed = android.graphics.Bitmap.createBitmap(
-            rawBitmap,
-            0,
-            0,
-            rawBitmap.width,
-            rawBitmap.height,
-            matrix,
-            true
-        )
-        if (transformed !== rawBitmap) rawBitmap.recycle()
-        val out = ByteArrayOutputStream()
-        transformed.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, out)
-        transformed.recycle()
-        return out.toByteArray()
     }
 
     private fun observeServiceState() {
@@ -833,16 +716,15 @@ class MainActivity : AppCompatActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 WhisperStateBus.state.collect { st ->
                     if (st.isRunning) {
-                        binding.btnStartStop.text = "DURDUR — AKTİF DİNLENİYOR"
+                        binding.btnStartStop.text = "DURDUR — AKTİF ÇEVİRİYOR"
                         binding.btnStartStop.setBackgroundColor(getColor(R.color.wg_crimson))
                         binding.btnStartStop.setTextColor(getColor(R.color.wg_text_primary))
                     } else {
-                        binding.btnStartStop.text = "BAŞLAT — SÜREKLİ FISILTI"
+                        binding.btnStartStop.text = "BAŞLAT — ETRAFI ÇEVİR"
                         binding.btnStartStop.setBackgroundColor(getColor(R.color.wg_amber))
                         binding.btnStartStop.setTextColor(getColor(R.color.wg_amber_dark))
                     }
 
-                    binding.tvStatusDetail.text = st.statusDetail
                     val (badgeText, badgeColor) = when (st.connectionState) {
                         "connected" -> "CANLI" to getColor(R.color.wg_emerald)
                         "connecting" -> "BAĞLANIYOR" to getColor(R.color.wg_amber)
@@ -854,39 +736,39 @@ class MainActivity : AppCompatActivity() {
 
                     val latStr = st.latencyMs?.let { "$it ms" } ?: "-- ms"
                     val simPart = if (st.voiceSimilarityPct > 0) " · İZ %${st.voiceSimilarityPct}" else ""
-                    binding.tvTelemetry.text = "$latStr · ${st.rmsDb} dB$simPart"
+                    binding.tvTelemetry.text = "${st.statusDetail} · $latStr · ${st.rmsDb} dB$simPart"
 
                     binding.pbAudioLevel.progress = (st.rmsDb + 72).coerceIn(0, 72)
-
                     binding.tvWhisperText.text = st.latestWhisper
+
+                    // Show last heard input line cleanly right below the English whisper
+                    val lastHeard = st.entries.lastOrNull { !it.isWhisper }?.text?.trim()
+                    if (!lastHeard.isNullOrBlank()) {
+                        binding.tvHeardPreview.visibility = View.VISIBLE
+                        binding.tvHeardPreview.text = "Duyulan: $lastHeard"
+                    } else {
+                        binding.tvHeardPreview.visibility = View.GONE
+                    }
+
                     val (gateText, gateColor) = when {
-                        st.wearerSpeaking -> "MANUEL SUSTURMA" to getColor(R.color.wg_crimson)
-                        st.wearerVoiceAutoBlocked -> "KENDİ SESİN (%${st.voiceSimilarityPct}) · ÇEVRİLMEDİ" to getColor(R.color.wg_crimson)
-                        st.micMuted -> "MİK SESSİZ" to getColor(R.color.wg_text_muted)
-                        st.isWhispering -> "FISILDANIYOR" to getColor(R.color.wg_amber)
-                        st.isRunning && st.gateOpen -> "BAŞKA KONUŞMACI ALGILANDI" to getColor(R.color.wg_emerald)
-                        st.isRunning -> "YÖNELİM & SES İZİ TARANIYOR" to getColor(R.color.wg_text_secondary)
+                        st.wearerSpeaking -> "MANUEL SUSTURULDU" to getColor(R.color.wg_crimson)
+                        st.wearerVoiceAutoBlocked -> "KENDİ SESİN (%${st.voiceSimilarityPct}) · SUSTURULDU" to getColor(R.color.wg_crimson)
+                        st.isWhispering -> "İNGİLİZCE FISILDANIYOR" to getColor(R.color.wg_amber)
+                        st.isRunning && st.gateOpen -> "KONUŞMA ALGILANDI" to getColor(R.color.wg_emerald)
+                        st.isRunning -> "ETRAF DİNLENİYOR" to getColor(R.color.wg_text_secondary)
                         else -> "BEKLEMEDE" to getColor(R.color.wg_text_muted)
                     }
                     binding.tvGateState.text = gateText
                     binding.tvGateState.setTextColor(gateColor)
 
                     binding.btnWearerSpeaking.text = if (st.wearerSpeaking) "Dinlemeye Dön" else "Ben Konuşuyorum"
-                    binding.btnMuteMic.text = if (st.micMuted) "Mik Kapalı" else "Mikrofon"
 
                     if (st.isRunning && config.cameraEnabled) {
                         binding.tvCamStats.text = "GÖZ TEMASI: ${st.framesSent}"
-                        if (cameraProvider == null &&
-                            ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-                        ) {
-                            startCameraPreview()
-                        }
-                    } else if (!st.isRunning) {
-                        binding.tvCamStats.text = "KAMERA: KAPALI"
                     }
 
                     if (st.entries.isNotEmpty()) {
-                        val rendered = st.entries.takeLast(8).joinToString("\n\n") { e ->
+                        val rendered = st.entries.takeLast(6).joinToString("\n\n") { e ->
                             val prefix = if (e.isWhisper) "▶ [${e.timestamp}] ${e.label}:" else "• [${e.timestamp}] ${e.label}:"
                             "$prefix\n${e.text}"
                         }
