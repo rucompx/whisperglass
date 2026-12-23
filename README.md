@@ -1,12 +1,12 @@
-# WhisperGlass v2.4.2
+# WhisperGlass v2.4.3
 
-**Live Smart-Glasses / Earpiece Translator — Smart Long-Speech Turkish SOV Clause Endpointing, Strict Translator-Only Lock, On-Device Neural Music & Cafe Noise Filter (GTCRN), Distant Voice Clarity, Turkish Dialect (`Şive`) Support, WeSpeaker CAM++ & Silero VAD, 100% English UI, and Sleep Mode Guard**
+**Live Smart-Glasses / Earpiece Translator — Smart-Glasses Idle LED & Battery Saver, Smart Long-Speech Turkish SOV Clause Endpointing, Strict Translator-Only Lock, On-Device Neural Music & Cafe Noise Filter (GTCRN), Distant Voice Clarity, Turkish Dialect (`Şive`) Support, WeSpeaker CAM++ & Silero VAD, 100% English UI, and Sleep Mode Guard**
 
 ---
 
 ## APK İndir (Giriş Yapmadan Doğrudan)
 
-- **v2.4.2 APK (Anında Güncel — Önerilen):** [WhisperGlass-v2.4.2.apk](https://raw.githubusercontent.com/rucompx/whisperglass/main/releases/WhisperGlass-v2.4.2.apk)
+- **v2.4.3 APK (Anında Güncel — Önerilen):** [WhisperGlass-v2.4.3.apk](https://raw.githubusercontent.com/rucompx/whisperglass/main/releases/WhisperGlass-v2.4.3.apk)
 - **Her Zaman En Son Sürüm:** [WhisperGlass-latest.apk](https://raw.githubusercontent.com/rucompx/whisperglass/main/releases/WhisperGlass-latest.apk)
 - **Sürüm Notları & Geçmiş:** [GitHub Releases](https://github.com/rucompx/whisperglass/releases)
 

@@ -55,6 +55,7 @@ class NativeAudioEngine(
     private var captureThread: Thread? = null
     private var playbackThread: Thread? = null
     private val playbackQueue = LinkedBlockingQueue<ByteArray>(240)
+    private val playbackLock = Any()
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var scoActive = false
 
@@ -91,7 +92,7 @@ class NativeAudioEngine(
             .build()
             .apply {
                 setVolume(min(1f, whisperVolume))
-                play()
+                // Stay paused while idle so smart-glasses Bluetooth DAC & status LED turn OFF between whispers!
             }
 
         // 2. 16 kHz Far-Field Room AudioRecord
@@ -114,25 +115,47 @@ class NativeAudioEngine(
         attachAudioEffects(audioRecord!!.audioSessionId, useBluetoothSco)
         audioRecord!!.startRecording()
 
-        // 3. Playback Worker Thread
+        // 3. On-Demand Playback Worker Thread (idles & pauses AudioTrack ~1s after whisper ends)
         playbackThread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
-            var speaking = false
+            var idlePolls = 0
+            val btWakeLeadIn = ByteArray((PLAYBACK_RATE * 2 * 60) / 1000) // 60 ms silent wake ramp for A2DP glasses
             while (running.get()) {
-                val pcm = playbackQueue.poll(120, TimeUnit.MILLISECONDS)
+                val pcm = playbackQueue.poll(180, TimeUnit.MILLISECONDS)
                 if (pcm == null) {
-                    if (speaking) {
-                        speaking = false
-                        isCurrentlyPlaying = false
-                        onPlaybackActive(false)
+                    if (isCurrentlyPlaying) {
+                        idlePolls++
+                        // Pause AudioTrack after ~1.08s of silence -> smart-glasses LED turns OFF & battery saved!
+                        if (idlePolls >= 6) {
+                            idlePolls = 0
+                            pauseTrackIdle()
+                        }
                     }
                     continue
                 }
+                idlePolls = 0
                 if (wearerSpeakingManual) continue
-                if (!speaking) {
-                    speaking = true
-                    isCurrentlyPlaying = true
-                    onPlaybackActive(true)
+                val needWake = !isCurrentlyPlaying || (audioTrack?.playState != AudioTrack.PLAYSTATE_PLAYING)
+                if (needWake) {
+                    var transitionedToActive = false
+                    synchronized(playbackLock) {
+                        if (!isCurrentlyPlaying) {
+                            isCurrentlyPlaying = true
+                            transitionedToActive = true
+                        }
+                        try {
+                            audioTrack?.let { tr ->
+                                if (tr.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                                    tr.play()
+                                    // Brief silent lead-in wakes Bluetooth A2DP glasses cleanly without clipping word #1
+                                    tr.write(btWakeLeadIn, 0, btWakeLeadIn.size, AudioTrack.WRITE_BLOCKING)
+                                }
+                            }
+                        } catch (_: Throwable) {}
+                    }
+                    if (transitionedToActive) {
+                        onPlaybackActive(true)
+                    }
                 }
                 val scaled = applySoftGain(pcm, whisperVolume)
                 try {
@@ -140,10 +163,7 @@ class NativeAudioEngine(
                 } catch (_: Throwable) {
                 }
             }
-            if (speaking) {
-                isCurrentlyPlaying = false
-                onPlaybackActive(false)
-            }
+            pauseTrackIdle()
         }, "WhisperAudioPlay").apply { start() }
 
         // 4. Capture Worker Thread (emits exact 512-sample / 32 ms float frames)
@@ -211,20 +231,31 @@ class NativeAudioEngine(
         playbackQueue.offer(pcm)
     }
 
+    private fun pauseTrackIdle() {
+        var transitionedToIdle = false
+        synchronized(playbackLock) {
+            if (isCurrentlyPlaying) {
+                isCurrentlyPlaying = false
+                transitionedToIdle = true
+            }
+            try {
+                audioTrack?.let { track ->
+                    if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                        track.pause()
+                        track.flush()
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        if (transitionedToIdle) {
+            onPlaybackActive(false)
+        }
+    }
+
     fun flushPlayback() {
         playbackQueue.clear()
-        try {
-            audioTrack?.let { track ->
-                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                    track.pause()
-                    track.flush()
-                    track.play()
-                }
-            }
-        } catch (_: Throwable) {
-        }
-        isCurrentlyPlaying = false
-        onPlaybackActive(false)
+        pauseTrackIdle()
     }
 
     fun updateVolume(vol: Float) {

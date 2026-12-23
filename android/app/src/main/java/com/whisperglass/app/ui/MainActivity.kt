@@ -158,13 +158,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun showWhatsNewDialog() {
         val message = """
-            • Smart Long-Speech Translation (Turkish SOV) — Keeps long Turkish sentences completely intact up to 5.5–10.5s (splitting only on natural 160ms breaths or with 384ms overlap) so the final verb & meaning are never chopped!
+            • Smart-Glasses Idle LED & Battery Saver — AudioTrack & MediaSession now automatically sleep ~1s after each whisper (with a 60ms Bluetooth wake lead-in so word #1 is never clipped), turning OFF the glasses' status light and saving battery during silence!
+
+            • Smart Long-Speech Translation (Turkish SOV) — Keeps long Turkish sentences intact up to 5.5–10.5s (splitting only on natural breaths or with overlap) so the final verb is never chopped.
 
             • Strict Translator-Only Lock — Never answers Turkish questions as an AI assistant; translates the question itself cleanly.
 
-            • On-Device Neural Music & Cafe Filter (GTCRN) — Strips background music/noise by ~18 dB while keeping 97%+ of distant quiet voices.
-
-            • Regional Turkish Dialects (Şive) + Dynamic Long-Turn Playback — Full translations finish speaking without cutting off.
+            • On-Device Neural Music & Cafe Filter (GTCRN) — Strips background music/noise by ~18 dB while keeping 97%+ of distant quiet voices & regional dialects.
         """.trimIndent()
 
         AlertDialog.Builder(this)

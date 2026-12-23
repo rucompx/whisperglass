@@ -455,6 +455,7 @@ class WhisperForegroundService : Service() {
                         segPipeline.feedFrame512(frame)
                     },
                     onPlaybackActive = { active ->
+                        setMediaPlaybackActive(active)
                         WhisperStateBus.update { it.copy(isWhispering = active) }
                     }
                 ).apply {
@@ -655,34 +656,17 @@ class WhisperForegroundService : Service() {
             }
         } catch (_: Throwable) {}
 
+        // 3. On-Demand MediaSession + Transient AudioFocus (starts PAUSED so smart-glasses LED stays OFF while idle!)
         try {
-            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build()
-                    )
-                    .setWillPauseWhenDucked(false)
-                    .setOnAudioFocusChangeListener { }
-                    .build()
-                audioFocusRequest = req
-                am.requestAudioFocus(req)
-            } else {
-                am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
-            }
-
             if (mediaSession == null) {
                 mediaSession = MediaSession(this, "WhisperGlassLiveSession").apply {
                     setPlaybackState(
                         PlaybackState.Builder()
                             .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP)
-                            .setState(PlaybackState.STATE_PLAYING, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1.0f)
+                            .setState(PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 0f)
                             .build()
                     )
-                    isActive = true
+                    isActive = false
                 }
             }
         } catch (_: Throwable) {}
@@ -718,6 +702,55 @@ class WhisperForegroundService : Service() {
                         .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                         .build()
                     cm.registerNetworkCallback(req, cb)
+                }
+            }
+        } catch (_: Throwable) {}
+    }
+
+    @Suppress("DEPRECATION")
+    private fun setMediaPlaybackActive(active: Boolean) {
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            if (active) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                        .setWillPauseWhenDucked(false)
+                        .setOnAudioFocusChangeListener { }
+                        .build()
+                        .also { audioFocusRequest = it }
+                    am.requestAudioFocus(req)
+                } else {
+                    am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                }
+                mediaSession?.apply {
+                    setPlaybackState(
+                        PlaybackState.Builder()
+                            .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP)
+                            .setState(PlaybackState.STATE_PLAYING, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1.0f)
+                            .build()
+                    )
+                    isActive = true
+                }
+            } else {
+                mediaSession?.apply {
+                    setPlaybackState(
+                        PlaybackState.Builder()
+                            .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP)
+                            .setState(PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 0f)
+                            .build()
+                    )
+                    isActive = false
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+                } else {
+                    am.abandonAudioFocus(null)
                 }
             }
         } catch (_: Throwable) {}
