@@ -46,6 +46,16 @@
                         android:textStyle="bold" />
 
                     <TextView
+                        android:id="@+id/tvAppVersion"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:fontFamily="monospace"
+                        android:text="v2.3.1"
+                        android:textColor="@color/wg_text_muted"
+                        android:textSize="11sp" />
+
+                    <TextView
                         android:id="@+id/tvStatusBadge"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
@@ -761,6 +771,18 @@
                     android:textSize="12sp"
                     app:cornerRadius="10dp"
                     app:strokeColor="@color/wg_amber" />
+
+                <TextView
+                    android:id="@+id/tvSettingsVersion"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:fontFamily="monospace"
+                    android:gravity="center"
+                    android:paddingVertical="4dp"
+                    android:text="WhisperGlass v2.3.1 (Build 13) · Tap for What's New"
+                    android:textColor="@color/wg_text_muted"
+                    android:textSize="11sp" />
             </LinearLayout>
         </LinearLayout>
     </ScrollView>

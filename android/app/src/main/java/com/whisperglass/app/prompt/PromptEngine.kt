@@ -80,9 +80,9 @@ object PromptEngine {
             .filter { it.isNotEmpty() }
 
         val identityLine = if (aliases.isNotEmpty()) {
-            "${config.wearerName.ifBlank { "Kullanıcı" }} (${aliases.joinToString(", ")})"
+            "${config.wearerName.ifBlank { "Wearer" }} (${aliases.joinToString(", ")})"
         } else {
-            config.wearerName.ifBlank { "Kullanıcı" }
+            config.wearerName.ifBlank { "Wearer" }
         }
 
         val contextBlock = if (config.contextNote.isNotBlank()) {

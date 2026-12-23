@@ -153,11 +153,14 @@ class MainActivity : AppCompatActivity() {
         if (currentVersion <= lastSeen) return
 
         ConfigStore.setLastSeenVersionCode(this, currentVersion)
+        showWhatsNewDialog()
+    }
 
+    private fun showWhatsNewDialog() {
         val message = """
-            • Full English Interface — Designed cleanly for English-speaking smart-glasses wearers.
+            • 100% English Interface — Built cleanly for English-speaking smart-glasses wearers.
 
-            • New Top App Bar — Sits cleanly below your phone's status bar and notification icons (Android 15 ready).
+            • Top App Bar & Version Badge — Sits cleanly below your phone's status bar and notification icons, always showing the installed version (v${BuildConfig.VERSION_NAME}).
 
             • 100% English & Echo Mute Gate — In TR → EN mode, English speech and echoes are automatically silenced before reaching your ear.
 
@@ -200,6 +203,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun populateUiFromConfig() {
         isPopulatingUi = true
+
+        binding.tvAppVersion.text = "v${BuildConfig.VERSION_NAME}"
+        binding.tvSettingsVersion.text = "WhisperGlass v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) · Tap for What's New"
 
         binding.etContextNote.setText(config.contextNote)
         binding.spModel.setSelection(PromptEngine.SUPPORTED_MODELS.indexOf(config.model).coerceAtLeast(0))
@@ -344,9 +350,9 @@ class MainActivity : AppCompatActivity() {
         binding.btnEnrollVoice.isEnabled = false
         binding.btnEnrollVoice.text = "Listening..."
         binding.tvEnrollHint.text = if (replaceExisting) {
-            "Wearer speaks naturally: \"Hello, this is my voice. Please do not translate me. Merhaba, teşekkürler.\""
+            "Wearer speaks naturally: \"Hello, this is my voice. Please do not translate when I speak.\""
         } else {
-            "Speak 1–2 natural sentences (English or any Turkish words you use)..."
+            "Speak 1–2 natural sentences to strengthen your voice profile..."
         }
 
         val session = WearerVoiceEnrollmentSession(this)
@@ -753,6 +759,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnBatteryOpt.setOnClickListener { requestIgnoreBatteryOptimization() }
+        binding.tvSettingsVersion.setOnClickListener { showWhatsNewDialog() }
     }
 
     @SuppressLint("BatteryLife")
