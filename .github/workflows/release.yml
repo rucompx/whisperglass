@@ -12,6 +12,10 @@ on:
         description: "Publish. Off = build and check only; the APK is a workflow artifact."
         type: boolean
         default: true
+      test_key:
+        description: "Sign with a throwaway test key (no secrets). Users must uninstall the old app first."
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -50,6 +54,7 @@ jobs:
         run: ./gradlew testDebugUnitTest --no-daemon
 
       - name: Restore keystore
+        if: ${{ !inputs.test_key }}
         env:
           WG_KEYSTORE_B64: ${{ secrets.WG_KEYSTORE_B64 }}
         run: |
@@ -67,8 +72,10 @@ jobs:
         if: always()
         run: rm -f android/app/whisperglass-release.jks
 
-      - name: Check that it can update the published app
-        run: bash scripts/check-release-apk.sh android/app/build/outputs/apk/release/app-release.apk releases/WhisperGlass-latest.apk
+      - name: Check the APK
+        env:
+          FLAG: ${{ inputs.test_key && '--test-key' || '' }}
+        run: bash scripts/check-release-apk.sh $FLAG android/app/build/outputs/apk/release/app-release.apk releases/WhisperGlass-latest.apk
 
       - uses: actions/upload-artifact@v4
         with:
@@ -80,6 +87,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.name }}
+          TEST_KEY: ${{ inputs.test_key }}
         run: |
           cp android/app/build/outputs/apk/release/app-release.apk releases/WhisperGlass-latest.apk
           cp releases/WhisperGlass-latest.apk "WhisperGlass-v$VERSION.apk"
@@ -88,5 +96,11 @@ jobs:
           git add releases/WhisperGlass-latest.apk
           git diff --cached --quiet || git commit -m "Release v$VERSION"
           git push origin HEAD:main
+          title="WhisperGlass v$VERSION"
+          extra=()
+          if [ "$TEST_KEY" = "true" ]; then
+            title="$title (test key)"
+            extra=(--prerelease --notes "Signed with a test key. Uninstall the old WhisperGlass before you install this APK. This deletes your API key, settings and voice profile.")
+          fi
           gh release create "v$VERSION" "WhisperGlass-v$VERSION.apk" --target "$(git rev-parse HEAD)" \
-            --title "WhisperGlass v$VERSION" --generate-notes
+            --title "$title" --generate-notes "${extra[@]}"

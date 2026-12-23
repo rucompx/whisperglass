@@ -9,7 +9,8 @@ Built for an English-speaking wearer in Türkiye: whispers natural, concise Engl
 ## Direct APK Download (No GitHub Login Required)
 
 - **Latest APK (Recommended):** [WhisperGlass-latest.apk](https://raw.githubusercontent.com/rucompx/whisperglass/main/releases/WhisperGlass-latest.apk)
-- **Previous version:** [WhisperGlass-v2.4.3.apk](https://raw.githubusercontent.com/rucompx/whisperglass/v2.4.3/releases/WhisperGlass-v2.4.3.apk)
+  - **v2.5.0 is signed with a test key.** Uninstall the old WhisperGlass first, or Android refuses the installation. This deletes the API key, the settings and the voice profile on the phone.
+- **Previous version (release key):** [WhisperGlass-v2.4.3.apk](https://raw.githubusercontent.com/rucompx/whisperglass/v2.4.3/releases/WhisperGlass-v2.4.3.apk)
 - **All Releases & Changelog:** [GitHub Releases](https://github.com/rucompx/whisperglass/releases)
 
 ---

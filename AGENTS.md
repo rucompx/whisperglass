@@ -139,10 +139,10 @@ Output APKs:
 ## 5. Security & Release Rules
 
 - **NEVER commit `*.jks`, `*.keystore`, `local.properties`, keystore passwords, or any Gemini API keys** to this public repository. Do not add a password fallback to `build.gradle.kts`.
-- **NEVER commit any `*.apk` except `releases/WhisperGlass-latest.apk`**, and that one only for a real release: each new copy adds ~48 MB to the git history forever. It must be signed with the release key, or installed apps cannot update.
+- **NEVER commit any `*.apk` except `releases/WhisperGlass-latest.apk`**, and that one only for a real release: each new copy adds ~48 MB to the git history forever. Sign it with the release key, or installed apps cannot update (see `test_key` below).
 - When bumping a release:
   1. Increment `versionCode` and update `versionName` in `android/app/build.gradle.kts`.
   2. Update `showWhatsNewDialog()` in `android/app/src/main/java/com/whisperglass/app/ui/MainActivity.kt` (keep 100% English).
   3. Update `README.md` with the new version link.
-  4. Merge to `main`, then run the **Signed release** workflow (Actions tab, or `gh workflow run release.yml`). It runs the tests, builds with the release key, checks signature / certificate / versionCode against the published APK (`scripts/check-release-apk.sh`), replaces `releases/WhisperGlass-latest.apk` on `main` and creates the GitHub Release. `-f publish=false` builds and checks only.
+  4. Merge to `main`, then run the **Signed release** workflow (Actions tab, or `gh workflow run release.yml`). It runs the tests, builds with the release key, checks signature / certificate / versionCode against the published APK (`scripts/check-release-apk.sh`), replaces `releases/WhisperGlass-latest.apk` on `main` and creates the GitHub Release. `-f publish=false` builds and checks only. `-f test_key=true` signs with a throwaway key and needs no secrets: a different key on every run, so users must uninstall first. Use it only when the owner asks. v2.5.0 was published this way; the next release-key version also needs one uninstall.
   5. The workflow needs the repository secrets `WG_KEYSTORE_B64`, `WG_STORE_PASS` and `WG_KEY_PASS`. Only the repository owner sets them. NEVER print them in a log or add them to a `pull_request` workflow.
