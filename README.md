@@ -1,4 +1,4 @@
-# WhisperGlass v2.3.2
+# WhisperGlass v2.3.3
 
 **Live Smart-Glasses / Earpiece Translator — 100% English UI, Dedicated Top App Bar with Version Badge, 3-Layer Own-Voice & English Mute Gate, WeSpeaker CAM++ & Silero VAD, and Sleep Mode Guard**
 
@@ -6,7 +6,7 @@
 
 ## APK İndir (Giriş Yapmadan Doğrudan)
 
-- **v2.3.2 APK (Anında Güncel — Önerilen):** [WhisperGlass-v2.3.2.apk](https://raw.githubusercontent.com/rucompx/whisperglass/main/releases/WhisperGlass-v2.3.2.apk)
+- **v2.3.3 APK (Anında Güncel — Önerilen):** [WhisperGlass-v2.3.3.apk](https://raw.githubusercontent.com/rucompx/whisperglass/main/releases/WhisperGlass-v2.3.3.apk)
 - **Her Zaman En Son Sürüm:** [WhisperGlass-latest.apk](https://raw.githubusercontent.com/rucompx/whisperglass/main/releases/WhisperGlass-latest.apk)
 - **Sürüm Notları & Geçmiş:** [GitHub Releases](https://github.com/rucompx/whisperglass/releases)
 

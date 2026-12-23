@@ -1008,6 +1008,8 @@ class MainActivity : AppCompatActivity() {
                             "$prefix\n${e.text}"
                         }
                         binding.tvFeedLog.text = rendered
+                    } else if (st.logs.isNotEmpty()) {
+                        binding.tvFeedLog.text = st.logs.take(8).joinToString("\n")
                     }
                 }
             }

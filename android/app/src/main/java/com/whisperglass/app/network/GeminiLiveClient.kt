@@ -5,7 +5,6 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Base64
 import com.whisperglass.app.config.WhisperConfig
-import com.whisperglass.app.config.WhisperMode
 import com.whisperglass.app.prompt.PromptEngine
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -18,16 +17,18 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Bulletproof Gemini Multimodal Live API WebSocket client (v2.3.2):
- * - Guards EVERY WebSocketListener callback with `if (webSocket !== ws) return` to eliminate
- *   stale-socket reconnect races that caused infinite CONNECTING loops.
- * - Explicit 7-second `setupComplete` handshake timeout so it can NEVER hang silently.
- * - 3-level progressive setup compatibility fallback (0: Full manual-VAD -> 1: Auto-VAD -> 2: Ultra-minimal)
- *   PLUS automatic fallback to `gemini-2.5-flash-native-audio-preview-12-2025` if the configured
- *   model is rejected (1008 / not found) by the user's API key.
- * - 18s WebSocket ping keepalive + debounced `forceReconnect()` for sleep/Wi-Fi↔4G handoffs.
+ * Bulletproof Gemini Multimodal Live API WebSocket client (v2.3.3):
+ * - Uses monotonic `connectionId` captured BEFORE `newWebSocket()` — 100% immune to assignment
+ *   ordering races or stale-socket `onClosed` callbacks.
+ * - Matches official Dec 2026 `BidiGenerateContent` setup spec (drops unsupported `languageCode`
+ *   on native-audio models so Level 0 connects cleanly on the very first attempt!).
+ * - 3-level progressive setup compatibility ladder (L0 Full manual-VAD -> L1 Auto-VAD -> L2 Bare official spec)
+ *   + automatic multi-model fallback chain (`gemini-live-1` -> `gemini-4-live` -> `gemini-2.5-flash-native-audio-preview-12-2025`).
+ * - 55-second silent PCM keepalive defeats Gemini's official 120-second client inactivity timeout (code 1008)
+ *   during quiet periods and sleep mode!
  */
 class GeminiLiveClient(
     private val onState: (state: String, detail: String) -> Unit,
@@ -40,38 +41,54 @@ class GeminiLiveClient(
     private val onLog: (msg: String) -> Unit
 ) {
     companion object {
-        private const val SETUP_TIMEOUT_MS = 7500L
-        private const val FALLBACK_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
+        private const val SETUP_TIMEOUT_MS = 8500L
+        private const val KEEPALIVE_INTERVAL_MS = 55_000L
+        private val FALLBACK_MODELS = listOf(
+            "gemini-live-1",
+            "gemini-4-live",
+            "gemini-2.5-flash-native-audio-preview-12-2025"
+        )
     }
 
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .writeTimeout(8, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
-        .pingInterval(18, TimeUnit.SECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val active = AtomicBoolean(false)
+    private val connectionIdGen = AtomicLong(0L)
+
     @Volatile private var ws: WebSocket? = null
     @Volatile private var isSetupComplete = false
     @Volatile private var config: WhisperConfig? = null
-    @Volatile private var activeModelName: String = "gemini-live-1"
+    @Volatile private var modelChain: List<String> = FALLBACK_MODELS
+    @Volatile private var modelIndex = 0
     @Volatile private var hasEnrolledVoice = false
     @Volatile private var resumptionHandle: String? = null
     @Volatile private var useProactiveCurrent = false
-    /**
-     * Setup compatibility level:
-     * 0 = Full v2.3 (manual VAD + languageCode + slidingWindow + sessionResumption)
-     * 1 = Compatible Auto-VAD (no realtimeInputConfig, no languageCode)
-     * 2 = Ultra-minimal (no compression/resumption — maximum compatibility)
-     */
     @Volatile private var setupLevel = 0
     @Volatile private var reconnectAttempt = 0
     @Volatile private var lastSpeechSentAt = 0L
+    @Volatile private var lastClientMsgAt = 0L
     @Volatile private var awaitingFirstAudio = false
     @Volatile private var lastForceReconnectAt = 0L
+
+    private val silentKeepalivePayload: String by lazy {
+        val silenceB64 = Base64.encodeToString(ByteArray(640), Base64.NO_WRAP) // 20 ms silence
+        JSONObject().put(
+            "realtimeInput",
+            JSONObject().put(
+                "audio",
+                JSONObject()
+                    .put("mimeType", "audio/pcm;rate=16000")
+                    .put("data", silenceB64)
+            )
+        ).toString()
+    }
 
     private val reconnectRunnable = Runnable {
         if (active.get()) openSocket()
@@ -79,24 +96,61 @@ class GeminiLiveClient(
 
     private val setupTimeoutRunnable = Runnable {
         if (!active.get() || isSetupComplete) return@Runnable
-        onLog("Setup handshake timed out (${SETUP_TIMEOUT_MS}ms) on $activeModelName — retrying with compatible mode...")
-        if (setupLevel < 2) {
-            setupLevel++
-        } else if (activeModelName != FALLBACK_MODEL) {
-            activeModelName = FALLBACK_MODEL
-            setupLevel = 1
-        }
+        val curModel = currentModel()
+        onLog("Setup timeout (${SETUP_TIMEOUT_MS}ms) on $curModel (L$setupLevel) — stepping fallback...")
+        advanceFallback()
+        connectionIdGen.incrementAndGet()
         val stale = ws
         ws = null
         try { stale?.cancel() } catch (_: Throwable) {}
-        scheduleReconnect(300L, "Handshake timeout, retrying...")
+        scheduleReconnect(300L, "Timeout on $curModel, retrying...")
+    }
+
+    /**
+     * Prevents Gemini Live API's 120-second client inactivity timeout (WS 1008) when the room is quiet
+     * or the phone is in pocket sleep mode. WebSocket Ping frames do NOT reset that server timer;
+     * sending a 20 ms silent PCM frame resets it cleanly without triggering a response.
+     */
+    private val inactivityKeepaliveRunnable = object : Runnable {
+        override fun run() {
+            if (!active.get() || !isSetupComplete) return
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastClientMsgAt >= KEEPALIVE_INTERVAL_MS - 3000L) {
+                val ok = try {
+                    ws?.send(silentKeepalivePayload) == true
+                } catch (_: Throwable) {
+                    false
+                }
+                if (ok) {
+                    lastClientMsgAt = now
+                }
+            }
+            mainHandler.postDelayed(this, KEEPALIVE_INTERVAL_MS)
+        }
+    }
+
+    private fun currentModel(): String = modelChain.getOrElse(modelIndex) { "gemini-live-1" }
+
+    private fun advanceFallback() {
+        if (setupLevel < 2) {
+            setupLevel++
+            useProactiveCurrent = false
+            resumptionHandle = null
+        } else if (modelIndex < modelChain.lastIndex) {
+            modelIndex++
+            setupLevel = 0
+            useProactiveCurrent = false
+            resumptionHandle = null
+        }
     }
 
     fun isReady(): Boolean = active.get() && isSetupComplete && ws != null
 
     fun connect(cfg: WhisperConfig, enrolledVoiceActive: Boolean) {
         config = cfg
-        activeModelName = cfg.model.ifBlank { "gemini-live-1" }
+        val primary = cfg.model.ifBlank { "gemini-live-1" }
+        modelChain = (listOf(primary) + FALLBACK_MODELS).distinct()
+        modelIndex = 0
         hasEnrolledVoice = enrolledVoiceActive
         useProactiveCurrent = cfg.proactiveAudio
         setupLevel = 0
@@ -115,6 +169,7 @@ class GeminiLiveClient(
         reconnectAttempt = 0
         mainHandler.removeCallbacks(reconnectRunnable)
         mainHandler.removeCallbacks(setupTimeoutRunnable)
+        mainHandler.removeCallbacks(inactivityKeepaliveRunnable)
         mainHandler.postDelayed(reconnectRunnable, 350L)
     }
 
@@ -127,42 +182,46 @@ class GeminiLiveClient(
 
         mainHandler.removeCallbacks(reconnectRunnable)
         mainHandler.removeCallbacks(setupTimeoutRunnable)
+        mainHandler.removeCallbacks(inactivityKeepaliveRunnable)
         isSetupComplete = false
 
-        // Detach old socket FIRST so its async onClosed/onFailure can NEVER clobber the new socket!
+        // Increment connectionId BEFORE closing previous socket & BEFORE calling newWebSocket()!
+        // Guarantees 100% immunity to stale callbacks and thread-ordering races.
+        val myConnId = connectionIdGen.incrementAndGet()
         val previous = ws
         ws = null
         try { previous?.close(1000, "reconnecting") } catch (_: Throwable) {}
 
+        val modelLabel = currentModel()
         val encodedKey = URLEncoder.encode(cfg.apiKey.trim(), "UTF-8")
         val url = "wss://generativelanguage.googleapis.com/ws/" +
             "google.ai.generativelanguage.${cfg.apiVersion}.GenerativeService.BidiGenerateContent" +
             "?key=$encodedKey"
 
-        val modelLabel = activeModelName
-        onState("connecting", "Connecting to $modelLabel...")
-        onLog("Opening WebSocket ($modelLabel · level=$setupLevel)")
+        onState("connecting", "Connecting ($modelLabel · L$setupLevel)...")
+        onLog("Opening WS -> $modelLabel (L$setupLevel)")
 
         mainHandler.postDelayed(setupTimeoutRunnable, SETUP_TIMEOUT_MS)
 
         val request = Request.Builder().url(url).build()
-        val newSocket = httpClient.newWebSocket(request, object : WebSocketListener() {
+        ws = httpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                if (webSocket !== ws || !active.get()) {
+                if (connectionIdGen.get() != myConnId || !active.get()) {
                     try { webSocket.close(1000, "stale") } catch (_: Throwable) {}
                     return
                 }
-                onLog("Socket open, sending setup (level=$setupLevel)...")
+                ws = webSocket
+                onLog("WS open -> sending setup ($modelLabel · L$setupLevel)")
                 sendSetup(webSocket, cfg, modelLabel)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                if (webSocket !== ws || !active.get()) return
+                if (connectionIdGen.get() != myConnId || !active.get()) return
                 handleMessage(text)
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                if (webSocket !== ws || !active.get()) return
+                if (connectionIdGen.get() != myConnId || !active.get()) return
                 handleMessage(bytes.utf8())
             }
 
@@ -171,76 +230,72 @@ class GeminiLiveClient(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                // CRITICAL: Ignore callbacks from already-replaced sockets!
-                if (webSocket !== ws) return
+                if (connectionIdGen.get() != myConnId) return
                 ws = null
                 mainHandler.removeCallbacks(setupTimeoutRunnable)
+                mainHandler.removeCallbacks(inactivityKeepaliveRunnable)
 
                 val wasReady = isSetupComplete
                 isSetupComplete = false
                 onTurnComplete()
 
                 val cleanReason = reason.trim().ifBlank { "code $code" }
-                onLog("Socket closed ($code): $cleanReason")
+                onLog("WS closed ($code · $modelLabel): $cleanReason")
 
                 if (!active.get()) {
                     onState("idle", "Stopped")
                     return
                 }
 
-                // Invalid API key -> stop immediately with clear message
+                // Clear API key / billing / quota rejection -> stop immediately and show real reason!
                 if (!wasReady && (reason.contains("API key", ignoreCase = true) ||
                         reason.contains("API_KEY_INVALID", ignoreCase = true) ||
-                        reason.contains("unauthenticated", ignoreCase = true))
+                        reason.contains("unauthenticated", ignoreCase = true) ||
+                        reason.contains("quota", ignoreCase = true) ||
+                        reason.contains("billing", ignoreCase = true))
                 ) {
                     active.set(false)
-                    onState("error", "Invalid API key: $cleanReason")
+                    onState("error", "API error ($code): $cleanReason")
                     return
                 }
 
-                // Setup rejected (1007 invalid argument / unsupported field) -> step down compatibility level
-                if (!wasReady && code == 1007 && setupLevel < 2) {
-                    setupLevel++
-                    useProactiveCurrent = false
-                    resumptionHandle = null
-                    onLog("Setup rejected (1007), stepping to compatibility level $setupLevel...")
-                    scheduleReconnect(250L, "Adjusting setup (L$setupLevel)...")
-                    return
+                // Pre-setup rejection (1007 invalid arg, 1008 model not found/policy) -> step down setup or model
+                if (!wasReady && (code == 1007 || code == 1008)) {
+                    val hadMoreFallback = (setupLevel < 2) || (modelIndex < modelChain.lastIndex)
+                    if (hadMoreFallback) {
+                        if (code == 1008 && modelIndex < modelChain.lastIndex) {
+                            modelIndex++
+                            setupLevel = 0
+                            resumptionHandle = null
+                        } else {
+                            advanceFallback()
+                        }
+                        val nextM = currentModel()
+                        onLog("Fallback -> $nextM (L$setupLevel) after $code")
+                        scheduleReconnect(300L, "Trying $nextM (L$setupLevel)...")
+                        return
+                    } else {
+                        active.set(false)
+                        onState("error", "Setup failed ($code): $cleanReason")
+                        return
+                    }
                 }
 
-                // Model not found / not supported (1008 or 1007 at max level) -> auto-fallback to GA native-audio model!
-                if (!wasReady && (code == 1008 || code == 1007 || reason.contains("not found", ignoreCase = true)) &&
-                    activeModelName != FALLBACK_MODEL
-                ) {
-                    onLog("Model $activeModelName unavailable ($code: $cleanReason) — switching to $FALLBACK_MODEL...")
-                    activeModelName = FALLBACK_MODEL
-                    setupLevel = 0
-                    resumptionHandle = null
-                    scheduleReconnect(300L, "Switching to fallback model...")
-                    return
-                }
-
-                if (!wasReady && code == 1008) {
-                    active.set(false)
-                    onState("error", "Model access error ($code): $cleanReason")
-                    return
-                }
-
-                scheduleReconnect(detailOverride = "Reconnecting ($code)...")
+                scheduleReconnect(detailOverride = "Reconnecting ($code: ${cleanReason.take(36)})...")
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                // CRITICAL: Ignore callbacks from already-replaced sockets!
-                if (webSocket !== ws) return
+                if (connectionIdGen.get() != myConnId) return
                 ws = null
                 mainHandler.removeCallbacks(setupTimeoutRunnable)
+                mainHandler.removeCallbacks(inactivityKeepaliveRunnable)
 
                 isSetupComplete = false
                 onTurnComplete()
 
                 val httpCode = response?.code
                 val errDetail = t.message ?: response?.message ?: "Network error"
-                onLog("WebSocket failure (http=${httpCode ?: "-"}): $errDetail")
+                onLog("WS fail (http=${httpCode ?: "-"} · $modelLabel): $errDetail")
 
                 if (!active.get()) {
                     onState("idle", "Stopped")
@@ -249,24 +304,23 @@ class GeminiLiveClient(
 
                 if (httpCode == 400 || httpCode == 401 || httpCode == 403) {
                     active.set(false)
-                    onState("error", "API key rejected (HTTP $httpCode)")
+                    onState("error", "API key rejected (HTTP $httpCode): $errDetail")
                     return
                 }
 
-                scheduleReconnect(detailOverride = "Retrying ($errDetail)...")
+                scheduleReconnect(detailOverride = "Retry (${httpCode ?: errDetail.take(28)})...")
             }
         })
-        ws = newSocket
     }
 
     private fun scheduleReconnect(overrideDelayMs: Long? = null, detailOverride: String? = null) {
         if (!active.get()) return
         reconnectAttempt++
         val delay = overrideDelayMs ?: when (reconnectAttempt) {
-            1 -> 500L
-            2 -> 1200L
-            3 -> 2500L
-            else -> 4500L
+            1 -> 600L
+            2 -> 1500L
+            3 -> 3000L
+            else -> 5000L
         }
         onState("connecting", detailOverride ?: "Reconnecting (#$reconnectAttempt)...")
         mainHandler.removeCallbacks(reconnectRunnable)
@@ -277,20 +331,20 @@ class GeminiLiveClient(
         val modelPath = if (modelName.startsWith("models/")) modelName else "models/$modelName"
         val isTranslateOnly = modelName.contains("translate", ignoreCase = true)
 
-        val speechConfig = JSONObject().put(
-            "voiceConfig",
-            JSONObject().put(
-                "prebuiltVoiceConfig",
-                JSONObject().put("voiceName", cfg.voiceName.ifBlank { "Kore" })
-            )
-        )
-        if (setupLevel == 0 && cfg.mode == WhisperMode.TR_TO_EN) {
-            speechConfig.put("languageCode", "en-US")
-        }
-
         val generationConfig = JSONObject()
             .put("responseModalities", JSONArray().put("AUDIO"))
-            .put("speechConfig", speechConfig)
+
+        // Attach prebuilt voice config on L0/L1 (omitted on bare L2 fallback; never send unsupported languageCode!)
+        if (setupLevel < 2) {
+            val speechConfig = JSONObject().put(
+                "voiceConfig",
+                JSONObject().put(
+                    "prebuiltVoiceConfig",
+                    JSONObject().put("voiceName", cfg.voiceName.ifBlank { "Kore" })
+                )
+            )
+            generationConfig.put("speechConfig", speechConfig)
+        }
 
         val setup = JSONObject()
             .put("model", modelPath)
@@ -338,9 +392,15 @@ class GeminiLiveClient(
             mainHandler.removeCallbacks(setupTimeoutRunnable)
             isSetupComplete = true
             reconnectAttempt = 0
+            lastClientMsgAt = SystemClock.elapsedRealtime()
+
+            // Start 55s inactivity keepalive to prevent 120s idle 1008 disconnect!
+            mainHandler.removeCallbacks(inactivityKeepaliveRunnable)
+            mainHandler.postDelayed(inactivityKeepaliveRunnable, KEEPALIVE_INTERVAL_MS)
+
             val modeLabel = if (setupLevel == 0) "manual" else "auto-L$setupLevel"
-            onState("connected", "Live · Sleep Guard On")
-            onLog("Session ready ($activeModelName · $modeLabel)")
+            onState("connected", "Live · ${currentModel()}")
+            onLog("Connected ✓ (${currentModel()} · $modeLabel)")
             return
         }
 
@@ -351,6 +411,7 @@ class GeminiLiveClient(
 
         if (msg.has("goAway")) {
             onLog("Server session rollover (GoAway) — resuming seamlessly...")
+            connectionIdGen.incrementAndGet()
             val current = ws
             ws = null
             try { current?.close(1000, "goAway-resumption") } catch (_: Throwable) {}
@@ -400,7 +461,9 @@ class GeminiLiveClient(
         val socket = ws ?: return false
         if (!isSetupComplete || pcm16kBytes.isEmpty()) return false
 
-        lastSpeechSentAt = SystemClock.elapsedRealtime()
+        val now = SystemClock.elapsedRealtime()
+        lastSpeechSentAt = now
+        lastClientMsgAt = now
         awaitingFirstAudio = true
 
         val useManual = (setupLevel == 0)
@@ -451,6 +514,7 @@ class GeminiLiveClient(
                 if (!socket.send(silencePayload)) return false
             }
         }
+        lastClientMsgAt = SystemClock.elapsedRealtime()
         return true
     }
 
@@ -465,15 +529,19 @@ class GeminiLiveClient(
                     .put("data", base64Jpeg)
             )
         )
-        ws?.send(payload.toString())
+        if (ws?.send(payload.toString()) == true) {
+            lastClientMsgAt = SystemClock.elapsedRealtime()
+        }
     }
 
     fun disconnect() {
         active.set(false)
+        connectionIdGen.incrementAndGet()
         isSetupComplete = false
         resumptionHandle = null
         mainHandler.removeCallbacks(reconnectRunnable)
         mainHandler.removeCallbacks(setupTimeoutRunnable)
+        mainHandler.removeCallbacks(inactivityKeepaliveRunnable)
         val current = ws
         ws = null
         try { current?.close(1000, "user-stop") } catch (_: Throwable) {}
