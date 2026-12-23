@@ -72,6 +72,29 @@ class ReplayPipelineTest {
     }
 
     /**
+     * CAM++ returned NaN or run-to-run different vectors for many clip lengths (partial pooling window).
+     * Every length the pipeline can produce (0.4 s to 10.5 s) must give a finite, repeatable embedding.
+     */
+    @Test
+    fun speakerEmbeddingIsFiniteAndRepeatableAtEveryLength() {
+        val rnd = Random(7)
+        val noise = FloatArray(11 * 16000) { (0.1 * rnd.nextGaussian()).toFloat() }
+        val problems = ArrayList<String>()
+        for (frames512 in (12..80 step 2) + (85..328 step 9)) {
+            val clip = noise.copyOf(frames512 * 512)
+            val first = harness.verifier.computeEmbedding(clip)
+            val second = harness.verifier.computeEmbedding(clip)
+            if (first == null || second == null) {
+                problems.add("${frames512 * 32} ms: no finite embedding")
+            } else {
+                val diff = first.indices.maxOf { abs(first[it] - second[it]) }
+                if (diff > 1e-4f) problems.add("${frames512 * 32} ms: differs by $diff")
+            }
+        }
+        assertEquals(emptyList<String>(), problems)
+    }
+
+    /**
      * Runs every corpus it can find and writes one report per corpus to build/reports/replay/.
      * - WG_CORPUS_DIR: your own recordings (private, outside the repository).
      * - build/synthetic-corpus: espeak-ng speech made by scripts/make-synthetic-corpus.sh (CI builds it).

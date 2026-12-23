@@ -75,7 +75,8 @@ whisperglass/
 2. **CAM++ Speaker Verification (`NeuralSpeakerVerifier.kt`):**
    - **DO NOT** feed pre-roll/trailing silence frames into CAM++ — silence poisons Cepstral Mean Normalization (CMN) and drops same-speaker cosine similarity from `~0.67` down to `~0.33`. `SpeechSegmentPipeline` intentionally maintains a separate pure-VAD speech buffer for CAM++.
    - **DO NOT** change the Kaldi Fbank parameters: `Hamming` window, `32768f` int16 amplitude scaling, DC removal before `0.97` pre-emphasis, 80 Mel bins (`20–7600 Hz`), per-utterance CMN.
-   - Default threshold is `0.35f` (stored under key `voiceMatchThreshold_v22`), with up to `12` online-learned templates (`neural_wearer_embeddings_v2.json`).
+   - **DO NOT** remove `wrapToPoolBoundary()`. CAM++ has 52 `AveragePool` nodes (window 100, `ceil_mode=1`) after a 2x frame reduction. With a partial last window, ONNX Runtime 1.22 returns NaN or different values on every run. Features must be a multiple of 200 frames.
+   - Default threshold is `0.35f` (stored under key `voiceMatchThreshold_v22`), with up to `12` online-learned templates (`neural_wearer_embeddings_v3.json`).
 3. **Turkish SOV Long-Speech Endpointing (`SpeechSegmentPipeline.kt`):**
    - Keeps continuous speech intact up to **5.5s** (`SOFT_CLAUSE_SPLIT_FRAMES`), splits on the first **160 ms** natural breath between **5.5s–10.5s**, and hard-splits at **10.5s** (`MAX_SPEECH_FRAMES`) with **384 ms** (`OVERLAP_CARRY_FRAMES`) overlap carry-over so the sentence-final Turkish verb is never severed.
 4. **Smart-Glasses Idle LED & Battery (`NativeAudioEngine.kt` & `WhisperForegroundService.kt`):**
