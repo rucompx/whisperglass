@@ -65,7 +65,7 @@ class TurnTranslationGate(
     @Synchronized
     fun beginTurn(mode: WhisperMode) {
         activeMode = mode
-        decision = if (mode == WhisperMode.TR_TO_EN) Decision.DECIDING else Decision.APPROVED
+        decision = Decision.DECIDING
         pendingChunks.clear()
         inputBuf.clear()
         outputBuf.clear()
@@ -74,17 +74,13 @@ class TurnTranslationGate(
     @Synchronized
     fun onInputTranscript(delta: String) {
         inputBuf.append(delta)
-        if (activeMode == WhisperMode.TR_TO_EN) {
-            evaluateGate()
-        }
+        evaluateGate()
     }
 
     @Synchronized
     fun onOutputTranscript(delta: String): Boolean {
         outputBuf.append(delta)
-        if (activeMode == WhisperMode.TR_TO_EN) {
-            evaluateGate()
-        }
+        evaluateGate()
         return decision != Decision.REJECTED
     }
 
@@ -96,7 +92,6 @@ class TurnTranslationGate(
             Decision.DECIDING -> {
                 pendingChunks.add(base64Pcm24k)
                 if (pendingChunks.size >= MAX_BUFFER_CHUNKS) {
-                    // If we already have enough audio and neither SKIP nor English was detected, approve & flush
                     evaluateGate(forceFinalize = true)
                 }
             }
@@ -120,14 +115,22 @@ class TurnTranslationGate(
         val outText = outputBuf.toString().trim()
         val inText = inputBuf.toString().trim()
 
-        // 1. Explicit Gemini SKIP sentinel -> instant 100% silent drop!
+        // 1. Explicit Gemini SKIP sentinel -> instant 100% silent drop across ALL modes (music/lyrics/noise/English)!
         val outCleanUpper = outText.uppercase(Locale.ROOT).replace(Regex("[^A-Z]"), "")
         if (outCleanUpper == "SKIP" || outCleanUpper.startsWith("SKIP")) {
-            rejectTurn("Gemini SKIP — non-Turkish/English speech muted")
+            rejectTurn("Gemini SKIP — music/lyrics/non-Turkish muted")
             return
         }
 
-        // 2. Deterministic English input detection on inputTranscription
+        // In non-TR_TO_EN modes, approve as soon as output is clearly not SKIP
+        if (activeMode != WhisperMode.TR_TO_EN) {
+            if (forceFinalize || (outText.length >= 4 && !outCleanUpper.startsWith("SK"))) {
+                approveAndFlushPending()
+            }
+            return
+        }
+
+        // 2. Deterministic English input detection on inputTranscription (TR_TO_EN mode)
         if (inText.length >= 3) {
             val langVerdict = classifyLanguage(inText)
             if (langVerdict == LangVerdict.ENGLISH) {

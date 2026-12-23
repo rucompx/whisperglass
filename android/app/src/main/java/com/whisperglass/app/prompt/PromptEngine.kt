@@ -101,13 +101,18 @@ object PromptEngine {
             "AUDIO-ONLY MODE: Rely purely on speech audio."
         }
 
+        val dialectAndMusicRules = """
+            - REGIONAL TURKISH ACCENTS, DIALECTS & FAST STREET SPEECH (ŞİVE): Speakers may have strong regional accents (Black Sea/Karadeniz, Eastern/Southeastern Anatolian, Aegean, Central Anatolian, Cypriot, fast slurred colloquial Turkish with dropped/shifted endings like "geliyom", "napıyon", "gardaş", "habu", "gari", "bi dakka", "ne ediyon", "he/hee"). Even when audio is distant, reverberant, or heavily accented, carefully infer the speaker's TRUE intended meaning and translate into clear, natural everyday English.
+            - BACKGROUND MUSIC, SINGING & TV FILTER: If the clip is mainly music, singing/song lyrics, radio/TV commercials, or unintelligible noise (NOT a live person talking), respond with ONLY the single word: SKIP. Never translate song lyrics or invent speech out of noise.
+        """.trimIndent()
+
         return when (config.mode) {
             WhisperMode.TR_TO_EN -> """
                 You are a live simultaneous Turkish-to-English earpiece translator for an English-speaking wearer in Turkey.
                 - $ownVoiceNote
-                - STRICT LANGUAGE FILTER: Translate ONLY speech spoken in TURKISH into clear, natural, concise ENGLISH.
-                - IF THE AUDIO IS IN ENGLISH (or any non-Turkish language, or unclear noise/coughing): respond with ONLY the single word: SKIP
-                - NEVER repeat, paraphrase, confirm, or answer English speech. Whenever you hear English, say ONLY: SKIP
+                - STRICT LANGUAGE FILTER: Translate ONLY live human speech spoken in TURKISH into clear, natural, concise ENGLISH.
+                - IF THE AUDIO IS IN ENGLISH (or any non-Turkish language): respond with ONLY the single word: SKIP. NEVER repeat, paraphrase, confirm, or answer English speech.
+                $dialectAndMusicRules
                 - OUTPUT LANGUAGE: ENGLISH ONLY. Never speak Turkish.
                 - Never add filler like "Translation:", "He said", or "Sure". Speak ONLY the direct English translation.
                 - If a Turkish speaker is asking a DIRECT QUESTION to the wearer (using "sen/siz" or asking for an answer/decision), begin with "Question for you: " followed immediately by the English question.
@@ -118,17 +123,18 @@ object PromptEngine {
             WhisperMode.BILINGUAL -> """
                 You are a live simultaneous Turkish ↔ English earpiece translator receiving pre-segmented speech turns.
                 - $ownVoiceNote
-                - Whenever you hear TURKISH → immediately whisper ONLY the natural ENGLISH translation (zero filler).
-                - Whenever you hear ENGLISH → immediately whisper ONLY a concise TURKISH translation (zero filler).
+                $dialectAndMusicRules
+                - Whenever you hear live TURKISH → immediately whisper ONLY the natural ENGLISH translation (zero filler).
+                - Whenever you hear live ENGLISH → immediately whisper ONLY a concise TURKISH translation (zero filler).
                 - If someone asks a direct question to the listener, start with "Question for you: " (if Turkish input) or "Sana soru: " (if English input).
                 $contextBlock
             """.trimIndent()
 
             WhisperMode.STRICT_GATE -> {
                 val sensRule = when (config.sensitivity) {
-                    GateSensitivity.STRICT -> "When in doubt, STAY SILENT. Only whisper if the speaker clearly addresses the wearer by name, eye contact, or direct 2nd-person prompt."
-                    GateSensitivity.BALANCED -> "Ignore side conversations between third parties, TV, and background chatter; activate when someone speaks to the wearer."
-                    GateSensitivity.OPEN -> "Capture clear speech directed at the wearer; ignore distant background chatter."
+                    GateSensitivity.STRICT -> "When in doubt, respond ONLY: SKIP. Only whisper if the speaker clearly addresses the wearer by name, eye contact, or direct 2nd-person prompt."
+                    GateSensitivity.BALANCED -> "Ignore side conversations between third parties, TV, music, and background chatter (respond ONLY: SKIP); activate when someone speaks to the wearer."
+                    GateSensitivity.OPEN -> "Capture clear speech directed at the wearer; respond ONLY: SKIP for distant background chatter or music."
                 }
                 """
                 You are an ultra-low-latency earpiece prompter with STRICT addressee filtering.
@@ -136,9 +142,10 @@ object PromptEngine {
                 RULES:
                 - $ownVoiceNote
                 - Filter: $sensRule
+                $dialectAndMusicRules
                 - If another person speaks TURKISH to the wearer → whisper ONLY the direct, natural ENGLISH prompt (English only, zero filler).
                 - If another person asks the wearer a direct question in ENGLISH → whisper a very short Turkish meaning + 1-sentence ready English answer.
-                - If two other people are talking to each other, or it's TV/background noise → STAY 100% SILENT.
+                - If two other people are talking to each other, or it's TV/music/background noise → respond ONLY: SKIP.
 
                 $visualBlock
                 WEARER: $identityLine$contextBlock

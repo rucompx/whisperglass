@@ -733,10 +733,19 @@
 
                 <!-- Clean Switches -->
                 <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/swVoiceIdEnabled"
+                    android:id="@+id/swMusicFilterEnabled"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
+                    android:checked="true"
+                    android:text="Neural Music &amp; Cafe Noise Filter (GTCRN)"
+                    android:textColor="@color/wg_text_primary"
+                    android:textSize="13sp" />
+
+                <com.google.android.material.switchmaterial.SwitchMaterial
+                    android:id="@+id/swVoiceIdEnabled"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
                     android:checked="true"
                     android:text="Auto-block my own voice (Neural Speaker ID)"
                     android:textColor="@color/wg_text_primary"

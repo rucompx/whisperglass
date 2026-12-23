@@ -32,6 +32,7 @@ import androidx.core.content.ContextCompat
 import com.whisperglass.app.R
 import com.whisperglass.app.audio.NativeAudioEngine
 import com.whisperglass.app.audio.NeuralSpeakerVerifier
+import com.whisperglass.app.audio.NeuralSpeechEnhancer
 import com.whisperglass.app.audio.SileroVadEngine
 import com.whisperglass.app.audio.SpeechSegmentPipeline
 import com.whisperglass.app.config.ConfigStore
@@ -128,6 +129,7 @@ class WhisperForegroundService : Service() {
     // Neural audio pipeline & Gemini live client
     @Volatile private var sileroVad: SileroVadEngine? = null
     @Volatile private var neuralVerifier: NeuralSpeakerVerifier? = null
+    @Volatile private var speechEnhancer: NeuralSpeechEnhancer? = null
     @Volatile private var pipeline: SpeechSegmentPipeline? = null
     @Volatile private var audioEngine: NativeAudioEngine? = null
     @Volatile private var liveClient: GeminiLiveClient? = null
@@ -212,6 +214,7 @@ class WhisperForegroundService : Service() {
                 pipeline?.minSpeechDb = cfg.noiseGateDb
                 pipeline?.voiceIdEnabled = cfg.voiceIdEnabled
                 pipeline?.voiceMatchThreshold = cfg.voiceMatchThreshold
+                pipeline?.musicFilterEnabled = cfg.musicFilterEnabled
                 audioEngine?.updateVolume(cfg.whisperVolume)
                 return START_STICKY
             }
@@ -297,13 +300,20 @@ class WhisperForegroundService : Service() {
             try {
                 val vad = SileroVadEngine(this@WhisperForegroundService)
                 val verifier = NeuralSpeakerVerifier(this@WhisperForegroundService)
+                val enhancer = try {
+                    NeuralSpeechEnhancer(this@WhisperForegroundService)
+                } catch (_: Throwable) {
+                    null
+                }
                 if (!sessionActive.get() || sessionGen.get() != myGen) {
                     vad.close()
                     verifier.close()
+                    enhancer?.close()
                     return@execute
                 }
                 sileroVad = vad
                 neuralVerifier = verifier
+                speechEnhancer = enhancer
 
                 val tplCount = verifier.templateCount()
                 WhisperStateBus.update { it.copy(enrolledTemplates = tplCount) }
@@ -311,6 +321,7 @@ class WhisperForegroundService : Service() {
                 val segPipeline = SpeechSegmentPipeline(
                     vad = vad,
                     speakerVerifier = verifier,
+                    speechEnhancer = enhancer,
                     onVadMeter = { db, prob, inSpeech ->
                         val now = SystemClock.elapsedRealtime()
                         if (now - lastMeterUiUpdateMs >= 80L) {
@@ -347,6 +358,7 @@ class WhisperForegroundService : Service() {
                     voiceIdEnabled = cfg.voiceIdEnabled
                     voiceMatchThreshold = cfg.voiceMatchThreshold
                     minSpeechDb = cfg.noiseGateDb
+                    musicFilterEnabled = cfg.musicFilterEnabled
                 }
                 pipeline = segPipeline
 
@@ -581,6 +593,9 @@ class WhisperForegroundService : Service() {
 
         try { sileroVad?.close() } catch (_: Throwable) {}
         sileroVad = null
+
+        try { speechEnhancer?.close() } catch (_: Throwable) {}
+        speechEnhancer = null
 
         try { neuralVerifier?.close() } catch (_: Throwable) {}
         neuralVerifier = null

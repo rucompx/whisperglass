@@ -43,7 +43,8 @@ data class WhisperConfig(
     val whisperVolume: Float = 0.95f,
     val cameraEnabled: Boolean = false,
     val cameraFps: Float = 0.5f,
-    val useBluetoothSco: Boolean = false
+    val useBluetoothSco: Boolean = false,
+    val musicFilterEnabled: Boolean = true
 )
 
 object ConfigStore {
@@ -87,7 +88,8 @@ object ConfigStore {
             whisperVolume = p.getFloat("whisperVolume", 0.95f),
             cameraEnabled = p.getBoolean("cameraEnabled_v12", false),
             cameraFps = p.getFloat("cameraFps", 0.5f),
-            useBluetoothSco = p.getBoolean("useBluetoothSco", false)
+            useBluetoothSco = p.getBoolean("useBluetoothSco", false),
+            musicFilterEnabled = p.getBoolean("musicFilterEnabled_v24", true)
         )
     }
 
@@ -114,6 +116,7 @@ object ConfigStore {
             .putBoolean("cameraEnabled_v12", c.cameraEnabled)
             .putFloat("cameraFps", c.cameraFps)
             .putBoolean("useBluetoothSco", c.useBluetoothSco)
+            .putBoolean("musicFilterEnabled_v24", c.musicFilterEnabled)
             .apply()
     }
 }
