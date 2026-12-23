@@ -1,0 +1,122 @@
+# AGENTS.md — AI Coding Agent Guide for WhisperGlass
+
+This file gives any AI coding agent (Antigravity, Claude Code, Cursor, Codex, GitHub Copilot, etc.) the exact context, invariants, and build workflow needed to work safely on **WhisperGlass**.
+
+---
+
+## 1. Product Goal & Core Rules (DO NOT VIOLATE)
+
+**WhisperGlass** (`com.whisperglass.app`) is a native Kotlin Android live simultaneous translator built for smart glasses / Bluetooth earpieces.
+
+- **Target Wearer:** An **English speaker who does NOT speak Turkish**, living/visiting in Türkiye. People around them speak **Turkish** (near or far, sometimes with regional dialects/`şive` or background music/cafe noise).
+- **Mandatory Behavioral Rules:**
+  1. **Translate ambient Turkish spoken by OTHER people → natural, concise English** whispered into the glasses/earpiece. On direct questions aimed at the wearer, play a soft 130 ms dual-tone chime + 65 ms haptic + `"Question for you: "` cue.
+  2. **NEVER translate, echo, or reply to the wearer's own voice** (whether speaking English OR attempting broken Turkish).
+  3. **NEVER translate English speech in `TR → EN` mode.**
+  4. **NEVER answer Turkish questions as an AI assistant** — ONLY translate the question itself into English.
+  5. **Keep long Turkish SOV sentences intact** (verbs come at the end of Turkish sentences — do NOT chop mid-sentence at 3–4s).
+  6. **App UI Language MUST remain 100% pure English**, with a visible version badge in the Top App Bar (`tvAppVersion`) and Settings (`tvSettingsVersion`), Android 15 edge-to-edge `WindowInsetsCompat` Top App Bar separation, and a one-time `"What's New"` dialog on version updates (`ConfigStore.getLastSeenVersionCode`).
+  7. **Smart-Glasses Idle LED & Battery Saver:** Never keep `AudioTrack` permanently in `PLAYSTATE_PLAYING` or `MediaSession` permanently in `STATE_PLAYING` during silence — that lights the smart glasses' status LED nonstop and drains battery.
+
+---
+
+## 2. Repository Layout
+
+```text
+whisperglass/
+├── AGENTS.md                   # This agent handoff guide
+├── CLAUDE.md                   # Pointer to AGENTS.md for Claude Code
+├── ARCHITECTURE.md             # Full v2.4.3 system & neural pipeline architecture
+├── README.md                   # User overview, APK download links & quick start
+├── android/                    # Native Kotlin Android project (compileSdk 35, minSdk 26, JDK 17)
+│   ├── gradlew / gradlew.bat   # Portable Gradle 8.8 wrapper
+│   ├── app/build.gradle.kts    # Version info, ONNX Runtime 1.22.0, OkHttp, CameraX
+│   └── app/src/main/
+│       ├── assets/models/      # Bundled uncompressed ONNX models (noCompress += "onnx")
+│       │   ├── gtcrn_simple.onnx   (524 KB — streaming 16kHz speech enhancement / music filter)
+│       │   ├── silero_vad.onnx     (2.2 MB — 16kHz 512-sample/32ms VAD)
+│       │   └── campplus_int8.onnx  (8.0 MB — WeSpeaker CAM++ INT8 speaker verification)
+│       └── java/com/whisperglass/app/
+│           ├── audio/
+│           │   ├── NativeAudioEngine.kt             # 16kHz AudioRecord + on-demand 24kHz AudioTrack (60ms BT wake lead-in, ~1s idle pause)
+│           │   ├── NeuralSpeechEnhancer.kt          # Streaming GTCRN ONNX (n_fft=512, hop=256, periodic sqrt-Hann COLA)
+│           │   ├── SileroVadEngine.kt               # Silero VAD v5 ONNX wrapper (512 samples + 64-sample context)
+│           │   ├── NeuralSpeakerVerifier.kt         # WeSpeaker CAM++ INT8 + exact Kaldi 80-bin Log-Mel Fbank + online learning
+│           │   ├── SpeechSegmentPipeline.kt         # Dual-stream pipeline, Turkish SOV clause endpointing, NEAR(P1)/FAR(P2) priority queue
+│           │   └── WearerVoiceEnrollmentSession.kt  # Auto-VAD bilingual voice enrollment + instant live TR/EN verifier
+│           ├── config/
+│           │   └── WhisperConfig.kt                 # SharedPreferences persistence (API key, mode, thresholds, musicFilterEnabled, etc.)
+│           ├── network/
+│           │   ├── GeminiLiveClient.kt              # Gemini Live BidiGenerateContent WebSocket, 3-level setup fallback, 55s silent keepalive
+│           │   └── TurnTranslationGate.kt           # Deterministic SKIP sentinel + TR-vs-EN classifier + echo & AI-reply blocker
+│           ├── prompt/
+│           │   └── PromptEngine.kt                  # Strict translator-only system instructions, Turkish dialect/lyrics/anti-assistant rules
+│           ├── service/
+│           │   ├── WhisperForegroundService.kt      # Full lifecycle, Sleep/Doze locks, on-demand MediaSession/AudioFocus, dynamic turn timeouts
+│           │   └── WhisperStateBus.kt               # StateFlow UI state & live log ring buffer
+│           └── ui/
+│               └── MainActivity.kt                  # 100% English Material UI, inset-safe Top App Bar, version badge, What's New dialog
+├── releases/                   # Pre-built signed APKs (WhisperGlass-vX.Y.Z.apk & WhisperGlass-latest.apk)
+└── web/                        # Early browser prototype (reference only)
+```
+
+---
+
+## 3. Critical Technical Invariants (Read Before Editing!)
+
+### On-Device Neural Audio Stack
+1. **GTCRN (`NeuralSpeechEnhancer.kt`):**
+   - Uses exact 16 kHz STFT (`n_fft=512`, `hop=256`, periodic `sqrt(Hann)` analysis & synthesis window for COLA) + 140 Hz vocal HPF.
+   - Suppresses pure music by ~18.6 dB while preserving ~97.7% of quiet distant speech (`~2.5 ms/hop`).
+2. **CAM++ Speaker Verification (`NeuralSpeakerVerifier.kt`):**
+   - **DO NOT** feed pre-roll/trailing silence frames into CAM++ — silence poisons Cepstral Mean Normalization (CMN) and drops same-speaker cosine similarity from `~0.67` down to `~0.33`. `SpeechSegmentPipeline` intentionally maintains a separate pure-VAD speech buffer for CAM++.
+   - **DO NOT** change the Kaldi Fbank parameters: `Hamming` window, `32768f` int16 amplitude scaling, DC removal before `0.97` pre-emphasis, 80 Mel bins (`20–7600 Hz`), per-utterance CMN.
+   - Default threshold is `0.35f` (stored under key `voiceMatchThreshold_v22`), with up to `12` online-learned templates (`neural_wearer_embeddings_v2.json`).
+3. **Turkish SOV Long-Speech Endpointing (`SpeechSegmentPipeline.kt`):**
+   - Keeps continuous speech intact up to **5.5s** (`SOFT_CLAUSE_SPLIT_FRAMES`), splits on the first **160 ms** natural breath between **5.5s–10.5s**, and hard-splits at **10.5s** (`MAX_SPEECH_FRAMES`) with **384 ms** (`OVERLAP_CARRY_FRAMES`) overlap carry-over so the sentence-final Turkish verb is never severed.
+4. **Smart-Glasses Idle LED & Battery (`NativeAudioEngine.kt` & `WhisperForegroundService.kt`):**
+   - `AudioTrack` starts paused, wakes on demand with a **60 ms** silent lead-in (`btWakeLeadIn`) so Bluetooth A2DP glasses never clip word #1, and pauses/flushes via `pauseTrackIdle()` (guarded by `playbackLock`) after ~1.08s of silence.
+   - `MediaSession` starts in `STATE_PAUSED` (`isActive = false`) and requests `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` only during active playback.
+
+### Gemini Live API (`GeminiLiveClient.kt`)
+- Endpoint: `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=...`
+- Model fallback chain: `gemini-live-1` → `gemini-4-live` → `gemini-2.5-flash-native-audio-preview-12-2025`.
+- **NEVER send `speechConfig.languageCode`** on native-audio models (causes WebSocket close `1007`).
+- **Keep the 55-second silent PCM keepalive** — Gemini Live drops idle sessions with `1008` after 120 seconds of client inactivity (WebSocket Ping frames do NOT reset this timer).
+- **Keep `connectionIdGen`** incremented *before* `okHttpClient.newWebSocket(...)` to prevent fast-TLS `onOpen` stale-socket race conditions.
+- **Keep `temperature = 0.2`** in `generationConfig` (levels L0/L1; omitted on bare L2 fallback) to prevent AI-assistant drift.
+
+---
+
+## 4. Building & Testing
+
+### Prerequisites
+- **JDK 17** (`JAVA_HOME` pointing to OpenJDK 17)
+- **Android SDK** (`ANDROID_HOME` with `platforms;android-35` and `build-tools;35.0.0`)
+
+### Build Commands
+```bash
+cd android
+
+# Debug APK (works anywhere, no keystore required)
+./gradlew assembleDebug --no-daemon
+
+# Release APK (uses android/app/whisperglass-release.jks if present, otherwise falls back cleanly to debug signing)
+./gradlew assembleRelease --no-daemon
+```
+
+Output APKs:
+- Debug: `android/app/build/outputs/apk/debug/app-debug.apk`
+- Release: `android/app/build/outputs/apk/release/app-release.apk`
+
+---
+
+## 5. Security & Release Rules
+
+- **NEVER commit `*.jks`, `*.keystore`, `local.properties`, or any Gemini API keys** to this public repository.
+- When bumping a release:
+  1. Increment `versionCode` and update `versionName` in `android/app/build.gradle.kts`.
+  2. Update `showWhatsNewDialog()` in `android/app/src/main/java/com/whisperglass/app/ui/MainActivity.kt` (keep 100% English).
+  3. Update `README.md` with the new version link.
+  4. Verify signature (`apksigner verify`) and badging (`aapt2 dump badging`).
+  5. Place signed APKs in `releases/WhisperGlass-vX.Y.Z.apk` and `releases/WhisperGlass-latest.apk`, commit, push to `main`, and create a matching GitHub Release tag `vX.Y.Z`.

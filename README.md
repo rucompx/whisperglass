@@ -1,38 +1,55 @@
 # WhisperGlass v2.4.3
 
-**Live Smart-Glasses / Earpiece Translator — Smart-Glasses Idle LED & Battery Saver, Smart Long-Speech Turkish SOV Clause Endpointing, Strict Translator-Only Lock, On-Device Neural Music & Cafe Noise Filter (GTCRN), Distant Voice Clarity, Turkish Dialect (`Şive`) Support, WeSpeaker CAM++ & Silero VAD, 100% English UI, and Sleep Mode Guard**
+**Live Smart-Glasses / Bluetooth Earpiece Simultaneous Translator (Native Android Kotlin + On-Device ONNX Neural Stack + Gemini Live API)**
+
+Built for an English-speaking wearer in Türkiye: whispers natural, concise English translations of ambient Turkish speech (near or far, regional dialects/`şive`, noisy cafes) while muting the wearer's own voice, surviving screen-off/Doze mode, and turning off smart-glasses status LEDs during silence.
 
 ---
 
-## APK İndir (Giriş Yapmadan Doğrudan)
+## Direct APK Download (No GitHub Login Required)
 
-- **v2.4.3 APK (Anında Güncel — Önerilen):** [WhisperGlass-v2.4.3.apk](https://raw.githubusercontent.com/rucompx/whisperglass/main/releases/WhisperGlass-v2.4.3.apk)
-- **Her Zaman En Son Sürüm:** [WhisperGlass-latest.apk](https://raw.githubusercontent.com/rucompx/whisperglass/main/releases/WhisperGlass-latest.apk)
-- **Sürüm Notları & Geçmiş:** [GitHub Releases](https://github.com/rucompx/whisperglass/releases)
-
-> GitHub'a giriş yapmadan herhangi bir Android telefondan doğrudan tek tıkla indirebilirsiniz.
+- **v2.4.3 APK (Recommended):** [WhisperGlass-v2.4.3.apk](https://raw.githubusercontent.com/rucompx/whisperglass/main/releases/WhisperGlass-v2.4.3.apk)
+- **Always Latest APK:** [WhisperGlass-latest.apk](https://raw.githubusercontent.com/rucompx/whisperglass/main/releases/WhisperGlass-latest.apk)
+- **All Releases & Changelog:** [GitHub Releases](https://github.com/rucompx/whisperglass/releases)
 
 ---
 
-## v2.0.0 Mimari Yenilikleri
+## Key Capabilities (`v2.4.3`)
 
-1. **Cihaz İçi Nöral Ses Tanıma (WeSpeaker CAM++ INT8 ONNX)**
-   - Gerçek 512 boyutlu konuşmacı gömme (embedding) modeli + Kaldi 80-bant Log-Mel Fbank ile ses yüksekliğinden ve dilden bağımsız çalışır.
-   - Kendi sesiniz (~%75–%85 eşleşme) cihaz üzerinde sıfır hatayla elenir; başka konuşmacılar (~%20–%35) hiçbir koşulda yanlış engellenmez.
-   - 3 örnekli (1/3 → 3/3) çoklu profil güçlendirme desteği.
-2. **Silero VAD v5 + Yakın/Uzak Öncelikli Çeviri Kuyruğu**
-   - 85 Hz yüksek geçiren filtre + Silero VAD v5 (<1 ms/kare) ile hem yakın hem de `-54 dB` seviyesindeki uzak konuşmaları eksiksiz yakalar.
-   - Uzak sesler `-16 dBFS` yayın kalitesinde normalize edilerek netleştirilir.
-   - Yakın konuşmalar **Öncelik #1 (YAKIN)** ile anında öne geçer; uzak konuşmalar **Öncelik #2 (UZAK)** olarak sıraya alınır ve cümle kesilmeden art arda fısıldanır.
-3. **Telefon Uyku Modu / Ekran Kapalı Koruması**
-   - `ForegroundService` (`microphone|mediaPlayback`) + `PARTIAL_WAKE_LOCK` + `WIFI_MODE_FULL_LOW_LATENCY` + aktif `MediaSession` & `AudioFocus` + `ConnectivityManager.NetworkCallback` (Wi-Fi ↔ 4G/5G geçişinde otomatik kesintisiz yeniden bağlanma).
-4. **Varsayılan `TR → EN` Fısıltı + "Sana Soru" Uyarı Tonu**
-   - Başkalarının Türkçe konuşmalarını anında doğal İngilizce fısıldar; doğrudan size soru yöneltildiğinde 130 ms yumuşak kulak tonu + 65 ms hafif titreşim + `"Question for you:"` uyarısı verir.
+1. **Smart-Glasses Idle LED & Battery Saver (`v2.4.3`)**
+   - On-demand `AudioTrack` with a **60 ms silent Bluetooth A2DP wake lead-in** (zero word clipping) that automatically pauses & flushes **~1s** after each whisper, plus on-demand `MediaSession` & `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`.
+2. **Smart Turkish SOV Long-Speech Endpointing (`v2.4.2`)**
+   - Keeps continuous Turkish sentences intact up to **5.5s**, splits cleanly on natural **160 ms** breaths up to **10.5s**, and carries **384 ms** overlap at hard splits so the sentence-final Turkish verb is never cut off.
+3. **Strict Translator-Only Lock (`v2.4.1`)**
+   - `temperature = 0.2`, explicit anti-assistant prompt rules, and `TurnTranslationGate` prevent Gemini from answering Turkish questions instead of translating them.
+4. **On-Device 3-Model Neural Audio Stack (`v2.0.0–v2.4.0`)**
+   - **GTCRN (`gtcrn_simple.onnx`, 524 KB):** Streaming speech enhancement (`-18.6 dB` music suppression, `97.7%` distant voice preservation).
+   - **Silero VAD v5 (`silero_vad.onnx`, 2.2 MB):** `<1 ms/frame` speech detection + adaptive loud-room threshold.
+   - **WeSpeaker CAM++ INT8 (`campplus_int8.onnx`, 8.0 MB):** Kaldi 80-bin Log-Mel speaker verification + 1-tap live `"That Was Me — Mute & Learn Voice"` online learning.
+5. **Resilient Gemini Live Connection & Sleep Mode Guard**
+   - Race-free WebSocket reconnect, 3-model / 3-level setup fallback, **55-second silent PCM keepalive**, `ForegroundService`, `PARTIAL_WAKE_LOCK`, `WifiLock`, and `NetworkCallback`.
 
 ---
 
-## Proje Yapısı
-- `releases/` — İmzalı, kurulabilir Android APK sürümleri (`WhisperGlass-v2.0.0.apk`, `WhisperGlass-latest.apk`, ...)
-- `android/` — Saf Kotlin Android kaynak kodları (`SileroVadEngine`, `NeuralSpeakerVerifier`, `SpeechSegmentPipeline`, `NativeAudioEngine`, `GeminiLiveClient`, `WhisperForegroundService`)
-- `web/` — Tarayıcı tabanlı canlı prototip
-- `ARCHITECTURE.md` — Uçtan uca mimari ve donanım geçiş planı
+## Developer & AI Agent Quick Start
+
+> **AI Agents (Antigravity, Claude Code, Cursor, Codex, etc.):** Start by reading [`AGENTS.md`](./AGENTS.md) and [`ARCHITECTURE.md`](./ARCHITECTURE.md) before modifying code.
+
+### Build from Source (JDK 17 + Android SDK 35)
+```bash
+git clone https://github.com/rucompx/whisperglass.git
+cd whisperglass/android
+
+# Debug APK (no signing keystore needed)
+./gradlew assembleDebug --no-daemon
+
+# Release APK (uses app/whisperglass-release.jks if present, else falls back to debug signing)
+./gradlew assembleRelease --no-daemon
+```
+
+### Repository Structure
+- [`AGENTS.md`](./AGENTS.md) — AI coding agent guide, invariants, and release workflow
+- [`ARCHITECTURE.md`](./ARCHITECTURE.md) — Full `v2.4.3` neural & network architecture
+- `android/` — Native Kotlin Android Studio / Gradle project + bundled ONNX models
+- `releases/` — Signed, ready-to-install Android APKs
+- `web/` — Early browser-based prototype
