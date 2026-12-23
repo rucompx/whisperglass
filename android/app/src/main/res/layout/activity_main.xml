@@ -417,14 +417,14 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:checked="true"
-                    android:text="Kulak Arkası Prompter" />
+                    android:text="TR → EN Fısıltı" />
 
                 <com.google.android.material.chip.Chip
                     android:id="@+id/chipModeTranslate"
                     style="@style/Widget.Material3.Chip.Filter"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Simültane Çeviri" />
+                    android:text="Çift Yönlü (TR ↔ EN)" />
 
                 <com.google.android.material.chip.Chip
                     android:id="@+id/chipModeStrict"
@@ -797,7 +797,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="monospace"
-                    android:text="%85"
+                    android:text="%78"
                     android:textColor="@color/wg_text_primary"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -806,8 +806,8 @@
                 android:id="@+id/sbVoiceThreshold"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:max="23"
-                android:progress="13" />
+                android:max="32"
+                android:progress="18" />
 
             <!-- Switches -->
             <com.google.android.material.switchmaterial.SwitchMaterial
@@ -833,8 +833,8 @@
                 android:id="@+id/swProactiveAudio"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:checked="true"
-                android:text="Native Proactive Audio (Alakasız seste sus)"
+                android:checked="false"
+                android:text="Native Proactive Audio (Sadece yapay zekâya hitapta aç)"
                 android:textColor="@color/wg_text_primary"
                 android:textSize="13sp" />
 

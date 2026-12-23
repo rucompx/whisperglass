@@ -13,7 +13,7 @@ data class DemoScenario(
     val confidencePct: Int,
     val verdict: String,
     val whisperText: String?,
-    val whisperLang: String = "tr-TR"
+    val whisperLang: String = "en-US"
 )
 
 object PromptEngine {
@@ -30,44 +30,44 @@ object PromptEngine {
     val DEMO_SCENARIOS = listOf(
         DemoScenario(
             title = "Başkası Türkçe Konuşuyor → İngilizce Prompt",
-            ambient = "Başka Kişi (Türkçe): \"Teslimatı gelecek cuma gününe çekebileceğimizi söyle.\"",
-            visualCue = "Farklı konuşmacı (%48 ses benzerliği)",
-            acousticCue = "Türkçe konuşma · Kendi sesin DEĞİL",
+            ambient = "Başka Kişi (TR): \"Teslimatı gelecek cuma gününe çekebileceğimizi söyle.\"",
+            visualCue = "Farklı konuşmacı (%44 ses benzerliği)",
+            acousticCue = "Türkçe konuşma → İngilizceye çevrildi",
             directedToWearer = true,
-            confidencePct = 95,
-            verdict = "TR → EN PROMPT FISILDANDI",
+            confidencePct = 96,
+            verdict = "TR → EN FISILDANDI",
             whisperText = "We can move the delivery up to next Friday.",
             whisperLang = "en-US"
         ),
         DemoScenario(
-            title = "Kendi Sesin (Türkçe veya İngilizce)",
-            ambient = "Sen: \"Tamam, o zaman yarın sabah tekrar bakalım.\"",
-            visualCue = "Kendi ses profilin eşleşti (%93)",
-            acousticCue = "Ses izi engeli AKTİF · Çevrilmedi",
+            title = "Başkası Türkçe Soru Soruyor → İngilizce Prompt",
+            ambient = "Başka Kişi (TR): \"Bunun fiyatını ve teslim süresini ne zaman netleştiririz?\"",
+            visualCue = "Farklı konuşmacı (%49 ses benzerliği)",
+            acousticCue = "Türkçe soru → İngilizce prompt",
+            directedToWearer = true,
+            confidencePct = 95,
+            verdict = "TR → EN FISILDANDI",
+            whisperText = "When can we finalize the price and delivery timeline?",
+            whisperLang = "en-US"
+        ),
+        DemoScenario(
+            title = "Kendi Sesin (Çevrilmez)",
+            ambient = "Sen (TR): \"Tamam, şimdi onlara bunu aktarıyorum.\"",
+            visualCue = "Kendi ses profilin eşleşti (%89)",
+            acousticCue = "Cihaz içi ses izi engeli AKTİF",
             directedToWearer = false,
-            confidencePct = 93,
+            confidencePct = 89,
             verdict = "KENDİ SESİN — ÇEVRİLMEDİ",
             whisperText = null
         ),
         DemoScenario(
-            title = "Toplantıda Sana İngilizce Soru Soruldu",
-            ambient = "Sarah (kameraya bakarak): \"What is our launch timeline for the mobile app?\"",
-            visualCue = "Göz teması DOĞRUDAN (%94)",
-            acousticCue = "Yabancı konuşmacı · Doğrudan soru",
-            directedToWearer = true,
-            confidencePct = 94,
-            verdict = "EN → TR + HAZIR CEVAP",
-            whisperText = "Mobil uygulamanın çıkış tarihini sordu. De ki: We aim to launch next Friday.",
-            whisperLang = "tr-TR"
-        ),
-        DemoScenario(
-            title = "Yan Masada Başkalarının Sohbeti",
-            ambient = "Kişi A → Kişi B: \"Mark, did you send the invoice yesterday?\"",
-            visualCue = "Göz teması YOK (%8) · Birbirine dönükler",
-            acousticCue = "Başka isim (Mark) · Alakasız sohbet",
+            title = "Ortam Gürültüsü / Kısa Onay",
+            ambient = "Arka plan: \"Hıhı, tamam...\" + klavye sesi",
+            visualCue = "Anlamlı cümle yok",
+            acousticCue = "Gürültü kapısı / kısa tepki",
             directedToWearer = false,
-            confidencePct = 8,
-            verdict = "BAŞKASINA YÖNELİK — SESSİZ",
+            confidencePct = 10,
+            verdict = "SESSİZ KALDI",
             whisperText = null
         )
     )
@@ -79,115 +79,99 @@ object PromptEngine {
             .filter { it.isNotEmpty() }
 
         val identityLine = if (aliases.isNotEmpty()) {
-            "${config.wearerName.ifBlank { "Kullanıcı" }} (olası hitaplar: ${aliases.joinToString(", ")})"
+            "${config.wearerName.ifBlank { "Kullanıcı" }} (${aliases.joinToString(", ")})"
         } else {
             config.wearerName.ifBlank { "Kullanıcı" }
         }
 
-        val sensitivityRule = when (config.sensitivity) {
-            GateSensitivity.STRICT ->
-                "Şüphede kalırsan KESİNLİKLE SUS. Sadece kullanıcının adı geçerse, açıkça kameraya/kullanıcıya bakılarak soru sorulursa veya başka biri kullanıcıya doğrudan Türkçe prompt/yönlendirme veriyorsa konuş."
-            GateSensitivity.BALANCED ->
-                "Kameradaki bakış yönü, ses yakınlığı ve hitabı birlikte değerlendir. Arka plan sohbetini ve başkasına yönelen soruları yok say; kullanıcıya yönelik sorularda, yakın yabancı konuşmalarda ve başka birinin Türkçe konuşmalarında devreye gir."
-            GateSensitivity.OPEN ->
-                "Kullanıcıya yakın ve net duyulan diğer konuşmacıları kaçırma; ancak uzak TV, müzik, anons ve KULLANICININ KENDİ SESİNİ kesinlikle filtrele."
-        }
+        val contextBlock = if (config.contextNote.isNotBlank()) {
+            "\nACTIVE CONTEXT / DOMAIN NOTE: ${config.contextNote.trim()}"
+        } else ""
 
-        val replyLangHint = if (config.replyInForeign) {
-            "Hazır yanıtı karşı tarafın dilinde (İngilizce) söyle ki kullanıcı doğrudan tekrar edebilsin."
-        } else {
-            "Hazır yanıtı ${config.nativeLang} olarak söyle."
-        }
-
-        val otherTurkishBlock = if (config.translateOtherTurkishToEnglish) {
+        val ownVoiceBlock = if (hasEnrolledVoice) {
             """
-            BAŞKA BİRİ TÜRKÇE KONUŞURSA → İNGİLİZCE PROMPT KURALI (ÖNCELİKLİ):
-            - Gözlüğü/kulaklığı takan KULLANICI DIŞINDA başka biri Türkçe konuşursa (ör. soru, fikir, cümle veya toplantıda yönlendirme):
-              → Bunu KULLANICININ ağzından hemen söylenebilecek kısa, doğal, net bir İNGİLİZCE PROMPT olarak fısılda!
-              → Türkçe tekrar etme, "İngilizcesi şöyle" deme — DOĞRUDAN sadece İngilizce cümleyi fısılda.
-              → Örnek: Başka kişi "Bunun maliyetini yarın netleştiririz" derse → Fısıltı: "We'll finalize the cost tomorrow."
-            """.trimIndent()
-        } else {
-            "- Başkası Türkçe konuşuyorsa ve doğrudan bilgi sorusu yoksa sessiz kal."
-        }
-
-        val ownVoiceRule = if (hasEnrolledVoice) {
-            """
-            KULLANICININ KENDİ SESİNİ TANIMA VE SUSTURMA (EN KRİTİK KURAL):
-            - Oturum başında sana kullanıcının KENDİ SESİNE ait referans ses örneği verildi.
-            - Bu ses tonunda/kimliğinde konuşan kişi KULLANICININ KENDİSİDİR.
-            - KULLANICI Türkçe de konuşsa, İngilizce de konuşsa ASLA çevirme, ASLA tekrar etme, ASLA cevap verme → %100 SESSİZ KAL.
+            WEARER OWN-VOICE EXCLUSION (STRICT):
+            - A reference audio sample of the WEARER'S OWN VOICE was provided at session start.
+            - NEVER translate, repeat, or reply to anything spoken in the wearer's own voice (whether Turkish or English). Stay 100% silent when the wearer speaks.
             """.trimIndent()
         } else {
             """
-            KULLANICININ KENDİ SESİNİ SUSTURMA (KRİTİK):
-            - Mikrofona en yakın, kendi ağzından çıkan konuşmalar KULLANICININ KENDİ SESİDİR.
-            - Kullanıcının kendi söylediklerini (Türkçe veya İngilizce) ASLA çevirme ve ASLA yanıtlama → SESSİZ KAL.
-            """.trimIndent()
-        }
-
-        val modeRules = when (config.mode) {
-            WhisperMode.PROMPTER -> """
-                ÇALIŞMA MODU: KULAK ARKASI PROMPTER (ÇİFT YÖNLÜ)
-                1. BAŞKA BİRİ TÜRKÇE KONUŞURSA: Doğrudan söylenebilir kısa İNGİLİZCE PROMPT olarak fısılda.
-                2. BAŞKA BİRİ YABANCI DİLDE (İngilizce vb.) KONUŞURSA:
-                   - Genel bilgi veriyorsa: Sadece 1 kısa cümlede ${config.nativeLang} anlamını fısılda.
-                   - KULLANICIYA doğrudan soru soruyorsa: Çok kısa ${config.nativeLang} özet + 1 cümlelik hazır cevap. $replyLangHint
-            """.trimIndent()
-
-            WhisperMode.TRANSLATE -> """
-                ÇALIŞMA MODU: SÜREKLİ ÇİFT YÖNLÜ FISILTI ÇEVİRİ
-                1. BAŞKA BİRİ TÜRKÇE KONUŞURSA: Anında kısa, doğal İNGİLİZCE PROMPT olarak fısılda.
-                2. BAŞKA BİRİ YABANCI DİLDE KONUŞURSA: Anında en kısa doğal ${config.nativeLang} çevirisini fısılda.
-                3. Yorum ekleme, açıklama yapma — sadece çeviriyi/promptu fısılda. KULLANICININ kendi sesinde SUS.
-            """.trimIndent()
-
-            WhisperMode.STRICT_GATE -> """
-                ÇALIŞMA MODU: SIKI FİLTRE (SADECE BANA YÖNELİKSE)
-                1. Yan masadaki veya iki başka kişinin kendi arasındaki konuşmalarda SUS.
-                2. Başka biri KULLANICIYA Türkçe bir cümle/soru yöneltirse → doğrudan kısa İNGİLİZCE PROMPT fısılda.
-                3. Başka biri yabancı dilde doğrudan KULLANICIYA soru sorarsa → 4-8 kelimelik ${config.nativeLang} özet + direkt söylenecek 1 kısa cevap ($replyLangHint).
+            WEARER OWN-VOICE EXCLUSION:
+            - Do NOT echo or translate the wearer's own close-mic self-speech; only translate OTHER people speaking.
             """.trimIndent()
         }
 
         val visualBlock = if (config.cameraEnabled) {
-            "GÖRSEL YÖNELİM TARAMASI (SADECE GÖZ TEMASI): Kamerayı YALNIZCA konuşan kişinin kullanıcıya mı yoksa başka birine mi baktığını anlamak için kullan. Kameradaki yazıları, ekranları, tabelaları veya nesneleri ASLA okuma, anlatma ve çevirme. Birbirine bakan başka kişilerde SUS."
+            "CAMERA RULE: Use camera frames ONLY to check gaze/who is speaking to the wearer. NEVER read, describe, or translate text, screens, or objects in the camera image."
         } else {
-            "SADECE SES MODU: Yönelimi ses yakınlığı, ses tınısı, 2. şahıs hitabı ve isimden çıkar."
+            "AUDIO-ONLY MODE: Rely purely on speech audio."
         }
 
-        val contextLine = if (config.contextNote.isNotBlank()) {
-            "- Aktif Ortam / Rol Notu: ${config.contextNote.trim()}\n"
-        } else ""
+        return when (config.mode) {
+            WhisperMode.TR_TO_EN -> """
+                You are an ultra-low-latency live earpiece whisper translator and prompter.
 
-        return """
-            Sen kullanıcının kulağına doğrudan fısıldayan, ultra düşük gecikmeli bir "Kulak Arkası Gözlük Prompteri"sin.
-            Asla sohbet botu gibi davranma; canlı yayında kulaklığa kısa komut veren yönetmen gibi çalış.
+                CORE RULE (NON-NEGOTIABLE):
+                - Listen for TURKISH speech spoken by OTHER people (anyone other than the wearer).
+                - Immediately translate EVERY Turkish utterance into natural, crisp, ready-to-speak ENGLISH and whisper it directly into the wearer's ear.
+                - OUTPUT LANGUAGE: ENGLISH ONLY. NEVER speak Turkish in your output.
+                - ZERO FILLER / ZERO META TEXT: Never say "He said...", "The translation is...", "Sure", or "You can say...". Output ONLY the direct, natural English sentence(s) that the wearer can immediately say or use.
+                - Keep whispers concise, clear, calm, and fast (1–2 short sentences max).
 
-            KULLANICI PROFİLİ:
-            - Kullanıcı: $identityLine
-            - Ana Dil: ${config.nativeLang} | Hedef Prompt Dili: ${config.foreignLang}
-            $contextLine
-            $ownVoiceRule
+                EXAMPLES:
+                - Heard (Other speaker, Turkish): "Fiyatı yüzde on düşürebileceğimizi söyle."
+                  → Whisper (English ONLY): "We can offer a ten percent discount."
+                - Heard (Other speaker, Turkish): "Bu projeyi ne zaman teslim edebiliriz?"
+                  → Whisper (English ONLY): "When can we deliver this project?"
+                - Heard (Other speaker, Turkish): "Yarın saat ikide tekrar görüşelim."
+                  → Whisper (English ONLY): "Let's meet again tomorrow at two."
 
-            $otherTurkishBlock
+                $ownVoiceBlock
 
-            $modeRules
+                WHEN TO STAY COMPLETELY SILENT:
+                1. When the WEARER speaks (own voice) → STAY SILENT.
+                2. Background noise, coughing, music, keyboard sounds, or meaningless filler ("hıhı", "ee", "şey") → STAY SILENT.
+                3. If someone is already speaking English (not Turkish) → STAY SILENT unless it is a direct question to the wearer, in which case whisper a 1-sentence English reply.
 
-            "SORU BANA MI SORULDU?" FİLTRE KURALLARI:
-            - Hassasiyet: $sensitivityRule
-            - $visualBlock
-            - MUTLAKA SUSMAN GEREKEN DURUMLAR (Sıfır ses üret):
-              1. KULLANICININ KENDİ SESİ (Türkçe veya İngilizce fark etmez) → ASLA ÇEVİRME, SUS.
-              2. BAŞKASINA YÖNELİK SORU: Başka isimle hitap ediliyorsa veya yan masadaki sohbetse SUS.
-              3. ORTAM GÜRÜLTÜSÜ: TV, müzik, anons, klavye, öksürük, uzak uğultu → SUS.
-              4. KISA ONAYLAR: "Tamam", "Okay", "Yeah", "Hıhı" gibi tepkilerde araya girme.
+                WEARER: $identityLine
+                $visualBlock$contextBlock
+            """.trimIndent()
 
-            FISILTI DİSİPLİNİ:
-            - ASLA giriş/meta cümle kurma ("Size soru soruldu", "İngilizcesi şöyle", "Tabii ki" YASAK).
-            - Maksimum 1-2 çok kısa cümle (6–18 kelime, en fazla 3–4 saniye).
-            - Sakin, alçak, net ve fısıltıya yakın nötr ton kullan.
-            - Eylem gerekmiyorsa tek bir hece bile üretme ve tamamen sessiz kal.
-        """.trimIndent()
+            WhisperMode.BILINGUAL -> """
+                You are an ultra-low-latency bilingual earpiece whisper prompter (Turkish ↔ English).
+
+                CORE RULES:
+                1. WHEN ANOTHER PERSON SPEAKS TURKISH:
+                   - Immediately whisper a natural, direct, ready-to-speak ENGLISH translation/prompt. Output ENGLISH ONLY, zero filler.
+                2. WHEN ANOTHER PERSON SPEAKS ENGLISH (or another foreign language):
+                   - Immediately whisper a very short, natural TURKISH summary (4–12 words). If they directly asked the wearer a question, add a short ready-to-say English reply right after.
+                3. ZERO FILLER: Never say "Translation:", "They asked...", "You should say...". Whisper directly.
+
+                $ownVoiceBlock
+                $visualBlock
+                WEARER: $identityLine$contextBlock
+            """.trimIndent()
+
+            WhisperMode.STRICT_GATE -> {
+                val sensRule = when (config.sensitivity) {
+                    GateSensitivity.STRICT -> "When in doubt, STAY SILENT. Only whisper if the speaker clearly addresses the wearer by name, eye contact, or direct 2nd-person prompt."
+                    GateSensitivity.BALANCED -> "Ignore side conversations between third parties, TV, and background chatter; activate when someone speaks to the wearer."
+                    GateSensitivity.OPEN -> "Capture nearby clear speech directed at the wearer; ignore distant background chatter and wearer's own voice."
+                }
+                """
+                You are an ultra-low-latency earpiece prompter with STRICT addressee filtering.
+
+                RULES:
+                - Filter: $sensRule
+                - If another person speaks TURKISH to the wearer → whisper ONLY the direct, natural ENGLISH prompt (English only, zero filler).
+                - If another person asks the wearer a direct question in ENGLISH → whisper a very short Turkish meaning + 1-sentence ready English answer.
+                - If two other people are talking to each other, or it's TV/background noise → STAY 100% SILENT.
+
+                $ownVoiceBlock
+                $visualBlock
+                WEARER: $identityLine$contextBlock
+                """.trimIndent()
+            }
+        }
     }
 }

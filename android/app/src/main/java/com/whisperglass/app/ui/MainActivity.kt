@@ -146,8 +146,8 @@ class MainActivity : AppCompatActivity() {
         binding.spNativeLang.setSelection(nativeLanguages.indexOf(config.nativeLang).coerceAtLeast(0))
 
         when (config.mode) {
-            WhisperMode.PROMPTER -> binding.chipModePrompter.isChecked = true
-            WhisperMode.TRANSLATE -> binding.chipModeTranslate.isChecked = true
+            WhisperMode.TR_TO_EN -> binding.chipModePrompter.isChecked = true
+            WhisperMode.BILINGUAL -> binding.chipModeTranslate.isChecked = true
             WhisperMode.STRICT_GATE -> binding.chipModeStrict.isChecked = true
         }
         binding.tvHudMode.text = "MOD: ${config.mode.shortLabel}"
@@ -160,8 +160,8 @@ class MainActivity : AppCompatActivity() {
         binding.sbNoiseGate.progress = gateProgress
         binding.tvNoiseGateVal.text = "${config.noiseGateDb} dB"
 
-        val thresholdPct = (config.voiceMatchThreshold * 100).toInt().coerceIn(72, 95)
-        binding.sbVoiceThreshold.progress = thresholdPct - 72
+        val thresholdPct = (config.voiceMatchThreshold * 100).toInt().coerceIn(60, 92)
+        binding.sbVoiceThreshold.progress = thresholdPct - 60
         binding.tvVoiceThresholdVal.text = "%$thresholdPct"
 
         binding.swOtherTrToEn.isChecked = config.translateOtherTurkishToEnglish
@@ -490,9 +490,9 @@ class MainActivity : AppCompatActivity() {
         binding.chipGroupMode.setOnCheckedStateChangeListener { _, checkedIds ->
             val id = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
             val mode = when (id) {
-                R.id.chipModeTranslate -> WhisperMode.TRANSLATE
+                R.id.chipModeTranslate -> WhisperMode.BILINGUAL
                 R.id.chipModeStrict -> WhisperMode.STRICT_GATE
-                else -> WhisperMode.PROMPTER
+                else -> WhisperMode.TR_TO_EN
             }
             config = config.copy(mode = mode)
             binding.tvHudMode.text = "MOD: ${mode.shortLabel}"
@@ -610,7 +610,7 @@ class MainActivity : AppCompatActivity() {
 
         binding.sbVoiceThreshold.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                val pct = 72 + progress
+                val pct = 60 + progress
                 binding.tvVoiceThresholdVal.text = "%$pct"
                 if (fromUser) {
                     config = config.copy(voiceMatchThreshold = pct / 100f)
