@@ -1,6 +1,7 @@
 *.jks
 *.keystore
 *.apk
+!releases/*.apk
 local.properties
 .gradle/
 build/

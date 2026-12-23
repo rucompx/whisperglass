@@ -4,23 +4,27 @@
 
 ---
 
-## APK İndir (En Son Sürüm)
+## APK İndir (Her Zaman En Son Sürüm)
 
-Tüm yeni APK sürümleri her zaman GitHub Releases bölümünde yayınlanır:
+Yeni sürümler çıktıkça bu depo altındaki `releases/` klasörü ve **GitHub Releases** güncellenir; telefonunuzdan her zaman aynı bağlantıyla en güncel APK'yı indirebilirsiniz:
 
-- **En Güncel Sürüm:** https://github.com/rucompx/whisperglass/releases/latest
-- **Tüm Sürümler:** https://github.com/rucompx/whisperglass/releases
+- **En Güncel APK (Tek Tık İndir):** [WhisperGlass-latest.apk](https://github.com/rucompx/whisperglass/raw/main/releases/WhisperGlass-latest.apk)
+- **v1.0.0 APK (Doğrudan İndir):** [WhisperGlass-v1.0.0.apk](https://github.com/rucompx/whisperglass/raw/main/releases/WhisperGlass-v1.0.0.apk)
+- **Sürüm Notları & Geçmiş:** [GitHub Releases](https://github.com/rucompx/whisperglass/releases)
+
+> Not: Depo özel (`private`) olduğu için telefon tarayıcınızda GitHub hesabınızla (`rucompx`) oturum açık olmalıdır.
 
 ### Telefona Kurulum
-1. Yukarıdaki **En Güncel Sürüm** bağlantısını telefonunuzdan açıp `.apk` dosyasını indirin ve kurun (*Bilinmeyen kaynaklara izin ver*).
+1. **WhisperGlass-latest.apk** bağlantısına dokunup APK dosyasını indirin ve kurun (*Bilinmeyen kaynaklara izin ver*).
 2. Bluetooth kulaklığınızı bağlayın.
 3. Uygulamada en alttan **Pil Optimizasyonunu Kapat (Kesintisiz Arka Plan)** butonuna bir kez dokunun.
-4. Google AI Studio'dan aldığınız **Gemini API Anahtarı**nızı ve adınızı girin (cihazda kalıcı kaydedilir).
-5. **BAŞLAT — SÜREKLİ FISILTI** tuşuna basın. Ekran kilitlense bile arka planda aktif kalır ve kulağınıza fısıldar.
+4. Google AI Studio'dan aldığınız **Gemini API Anahtarı**nızı ve adınızı kaydedin.
+5. **BAŞLAT — SÜREKLİ FISILTI** tuşuna basın. Ekran kapansa bile arka planda dinleyip kulağınıza fısıldamaya devam eder.
 
 ---
 
 ## Proje Yapısı
-- `android/` — Saf Kotlin Android uygulaması (`ForegroundService`, 16 kHz / 24 kHz yerel ses motoru, CameraX POV, `GeminiLiveClient` WebSocket + otomatik yeniden bağlanma)
+- `releases/` — İmzalı, kurulabilir Android APK sürümleri (`WhisperGlass-latest.apk`, `WhisperGlass-v1.0.0.apk`, ...)
+- `android/` — Saf Kotlin Android kaynak kodları (`ForegroundService`, 16 kHz / 24 kHz yerel ses motoru, CameraX POV, `GeminiLiveClient`)
 - `web/` — Tarayıcı tabanlı canlı prototip + 4 katmanlı yönelim simülatörü
-- `ARCHITECTURE.md` — Uçtan uca sistem mimarisi, gecikme bütçesi ve donanım yol haritası
+- `ARCHITECTURE.md` — Uçtan uca mimari ve donanım geçiş planı
