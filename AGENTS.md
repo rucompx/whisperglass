@@ -56,9 +56,12 @@ whisperglass/
 │           │   └── WhisperStateBus.kt               # StateFlow UI state & live log ring buffer
 │           └── ui/
 │               └── MainActivity.kt                  # 100% English Material UI, inset-safe Top App Bar, version badge, What's New dialog
-├── releases/                   # Pre-built signed APKs (WhisperGlass-vX.Y.Z.apk & WhisperGlass-latest.apk)
+├── android/app/src/test/       # JVM unit tests (./gradlew testDebugUnitTest)
+├── .github/workflows/android.yml  # CI: unit tests + debug build on every push to main and every pull request
 └── web/                        # Early browser prototype (reference only)
 ```
+
+Signed APKs are **GitHub Release assets** (`WhisperGlass-vX.Y.Z.apk` + `WhisperGlass-latest.apk` on every release tag). They are NOT in git.
 
 ---
 
@@ -77,6 +80,10 @@ whisperglass/
 4. **Smart-Glasses Idle LED & Battery (`NativeAudioEngine.kt` & `WhisperForegroundService.kt`):**
    - `AudioTrack` starts paused, wakes on demand with a **60 ms** silent lead-in (`btWakeLeadIn`) so Bluetooth A2DP glasses never clip word #1, and pauses/flushes via `pauseTrackIdle()` (guarded by `playbackLock`) after ~1.08s of silence.
    - `MediaSession` starts in `STATE_PAUSED` (`isActive = false`) and requests `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` only during active playback.
+   - `isPlaybackBusy()` follows the scheduled audio duration (`playbackEndsAtMs` + 250 ms), NOT `isCurrentlyPlaying`. The idle-pause timer keeps `isCurrentlyPlaying` true for ~1.08s; if the queue consumer waits on it, every turn loses ~1s.
+5. **Output Gate (`TurnTranslationGate.kt`):**
+   - The input transcript arrives in pieces and a rejection is final. Reject mid-stream only on confident English (two or more distinct unambiguous English words). Weak evidence waits for the forced decision.
+   - Words in `AMBIGUOUS_WORDS` (`her`, `on`, `at`, `can`, `he`...) are also everyday Turkish words. They count as English only next to an unambiguous English word. Add every new collision there, and add a case to `TurnTranslationGateTest`.
 
 ### Gemini Live API (`GeminiLiveClient.kt`)
 - Endpoint: `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=...`
@@ -101,9 +108,14 @@ cd android
 # Debug APK (works anywhere, no keystore required)
 ./gradlew assembleDebug --no-daemon
 
-# Release APK (uses android/app/whisperglass-release.jks if present, otherwise falls back cleanly to debug signing)
+# Release APK (signs with android/app/whisperglass-release.jks; no keystore = debug signing)
 ./gradlew assembleRelease --no-daemon
+
+# Unit tests (pure JVM, no device)
+./gradlew testDebugUnitTest --no-daemon
 ```
+
+Release signing reads `WG_STORE_PASS` and `WG_KEY_PASS` from the environment, or from Gradle properties of the same name in `~/.gradle/gradle.properties`. If the keystore is present and a password is missing, the release build fails on purpose.
 
 Output APKs:
 - Debug: `android/app/build/outputs/apk/debug/app-debug.apk`
@@ -113,10 +125,16 @@ Output APKs:
 
 ## 5. Security & Release Rules
 
-- **NEVER commit `*.jks`, `*.keystore`, `local.properties`, or any Gemini API keys** to this public repository.
+- **NEVER commit `*.jks`, `*.keystore`, `local.properties`, keystore passwords, or any Gemini API keys** to this public repository. Do not add a password fallback to `build.gradle.kts`.
+- **NEVER commit `*.apk` files.** Each APK adds ~48 MB to the git history forever.
 - When bumping a release:
   1. Increment `versionCode` and update `versionName` in `android/app/build.gradle.kts`.
   2. Update `showWhatsNewDialog()` in `android/app/src/main/java/com/whisperglass/app/ui/MainActivity.kt` (keep 100% English).
   3. Update `README.md` with the new version link.
   4. Verify signature (`apksigner verify`) and badging (`aapt2 dump badging`).
-  5. Place signed APKs in `releases/WhisperGlass-vX.Y.Z.apk` and `releases/WhisperGlass-latest.apk`, commit, push to `main`, and create a matching GitHub Release tag `vX.Y.Z`.
+  5. Commit and push to `main`. Then create the GitHub Release with the signed APK attached under both names (the fixed `-latest` name keeps the README "Always Latest" link working):
+     ```bash
+     cp android/app/build/outputs/apk/release/app-release.apk WhisperGlass-vX.Y.Z.apk
+     cp WhisperGlass-vX.Y.Z.apk WhisperGlass-latest.apk
+     gh release create vX.Y.Z WhisperGlass-vX.Y.Z.apk WhisperGlass-latest.apk --title "WhisperGlass vX.Y.Z — ..." --notes "..."
+     ```

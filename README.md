@@ -8,8 +8,8 @@ Built for an English-speaking wearer in Türkiye: whispers natural, concise Engl
 
 ## Direct APK Download (No GitHub Login Required)
 
-- **v2.4.3 APK (Recommended):** [WhisperGlass-v2.4.3.apk](https://raw.githubusercontent.com/rucompx/whisperglass/main/releases/WhisperGlass-v2.4.3.apk)
-- **Always Latest APK:** [WhisperGlass-latest.apk](https://raw.githubusercontent.com/rucompx/whisperglass/main/releases/WhisperGlass-latest.apk)
+- **v2.4.3 APK (Recommended):** [WhisperGlass-v2.4.3.apk](https://github.com/rucompx/whisperglass/releases/download/v2.4.3/WhisperGlass-v2.4.3.apk)
+- **Always Latest APK:** [WhisperGlass-latest.apk](https://github.com/rucompx/whisperglass/releases/latest/download/WhisperGlass-latest.apk)
 - **All Releases & Changelog:** [GitHub Releases](https://github.com/rucompx/whisperglass/releases)
 
 ---
@@ -43,13 +43,16 @@ cd whisperglass/android
 # Debug APK (no signing keystore needed)
 ./gradlew assembleDebug --no-daemon
 
-# Release APK (uses app/whisperglass-release.jks if present, else falls back to debug signing)
+# Release APK (signs with app/whisperglass-release.jks + WG_STORE_PASS / WG_KEY_PASS; no keystore = debug signing)
 ./gradlew assembleRelease --no-daemon
+
+# Unit tests
+./gradlew testDebugUnitTest --no-daemon
 ```
 
 ### Repository Structure
 - [`AGENTS.md`](./AGENTS.md) — AI coding agent guide, invariants, and release workflow
 - [`ARCHITECTURE.md`](./ARCHITECTURE.md) — Full `v2.4.3` neural & network architecture
 - `android/` — Native Kotlin Android Studio / Gradle project + bundled ONNX models
-- `releases/` — Signed, ready-to-install Android APKs
+- [GitHub Releases](https://github.com/rucompx/whisperglass/releases) — Signed, ready-to-install Android APKs (release assets, not in git)
 - `web/` — Early browser-based prototype
