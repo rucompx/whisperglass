@@ -151,18 +151,167 @@ class MainActivity : AppCompatActivity() {
         binding.swCameraEnabled.isChecked = config.cameraEnabled
         binding.swBluetoothSco.isChecked = config.useBluetoothSco
 
+        updateApiKeyBanner()
         isPopulatingUi = false
+    }
+
+    private fun updateApiKeyBanner() {
+        val hasKey = config.apiKey.isNotBlank()
+        if (hasKey) {
+            val masked = if (config.apiKey.length > 8) {
+                "${config.apiKey.take(6)}••••${config.apiKey.takeLast(4)}"
+            } else {
+                "••••••••"
+            }
+            binding.tvApiKeyBannerTitle.text = "Gemini API Anahtarı Kayıtlı ✓"
+            binding.tvApiKeyBannerTitle.setTextColor(getColor(R.color.wg_emerald))
+            binding.tvApiKeyBannerSub.text = "Aktif anahtar: $masked (cihazda kayıtlı)"
+            binding.btnOpenApiKeyDialog.text = "Değiştir"
+            binding.btnOpenApiKeyDialog.setBackgroundColor(getColor(R.color.wg_elevated))
+            binding.btnOpenApiKeyDialog.setTextColor(getColor(R.color.wg_text_primary))
+        } else {
+            binding.tvApiKeyBannerTitle.text = "Gemini API Anahtarı Gerekli"
+            binding.tvApiKeyBannerTitle.setTextColor(getColor(R.color.wg_amber))
+            binding.tvApiKeyBannerSub.text = "Başlamak için dokunup ücretsiz AI Studio anahtarı ekleyin"
+            binding.btnOpenApiKeyDialog.text = "API Ekle"
+            binding.btnOpenApiKeyDialog.setBackgroundColor(getColor(R.color.wg_amber))
+            binding.btnOpenApiKeyDialog.setTextColor(getColor(R.color.wg_amber_dark))
+        }
+    }
+
+    private fun showApiKeyDialog(startAfterSave: Boolean = false) {
+        val container = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            val pad = (20 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, 0)
+        }
+
+        val info = android.widget.TextView(this).apply {
+            text = "1) Aşağıdan Google AI Studio'yu açıp ücretsiz API anahtarı oluşturun.\n2) Anahtarı kopyalayıp buraya yapıştırın (telefonda kalıcı saklanır)."
+            setTextColor(getColor(R.color.wg_text_secondary))
+            textSize = 12.5f
+        }
+        container.addView(info)
+
+        val input = android.widget.EditText(this).apply {
+            hint = "AIzaSy..."
+            setText(config.apiKey)
+            setTextColor(getColor(R.color.wg_text_primary))
+            setHintTextColor(getColor(R.color.wg_text_muted))
+            setSingleLine(true)
+            setBackgroundResource(R.drawable.bg_inset)
+            val pH = (12 * resources.displayMetrics.density).toInt()
+            val pV = (10 * resources.displayMetrics.density).toInt()
+            setPadding(pH, pV, pH, pV)
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (12 * resources.displayMetrics.density).toInt()
+            }
+        }
+        container.addView(input)
+
+        val actionRow = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (10 * resources.displayMetrics.density).toInt()
+            }
+        }
+
+        val pasteBtn = com.google.android.material.button.MaterialButton(
+            this,
+            null,
+            com.google.android.material.R.attr.materialButtonOutlinedStyle
+        ).apply {
+            text = "Panodan Yapıştır"
+            textSize = 12f
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                0,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            ).apply { marginEnd = (6 * resources.displayMetrics.density).toInt() }
+            setOnClickListener {
+                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString()?.trim()
+                if (!clip.isNullOrBlank()) {
+                    input.setText(clip)
+                    input.setSelection(clip.length)
+                } else {
+                    Toast.makeText(this@MainActivity, "Pano boş.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        actionRow.addView(pasteBtn)
+
+        val getKeyBtn = com.google.android.material.button.MaterialButton(
+            this,
+            null,
+            com.google.android.material.R.attr.materialButtonOutlinedStyle
+        ).apply {
+            text = "Anahtar Al"
+            textSize = 12f
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                0,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            )
+            setOnClickListener {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey")))
+                } catch (_: Throwable) {
+                    Toast.makeText(this@MainActivity, "aistudio.google.com/apikey adresini tarayıcıda açın.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        actionRow.addView(getKeyBtn)
+        container.addView(actionRow)
+
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Gemini API Anahtarı")
+            .setView(container)
+            .setPositiveButton(if (startAfterSave) "Kaydet ve Başlat" else "Kaydet") { _, _ ->
+                val entered = input.text?.toString()?.trim() ?: ""
+                if (entered.isBlank()) {
+                    Toast.makeText(this, "API anahtarı boş bırakıldı.", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                isPopulatingUi = true
+                binding.etApiKey.setText(entered)
+                isPopulatingUi = false
+                config = config.copy(apiKey = entered)
+                saveConfig()
+                updateApiKeyBanner()
+                Toast.makeText(this, "API anahtarı kaydedildi.", Toast.LENGTH_SHORT).show()
+                if (startAfterSave) {
+                    requestPermissionsAndStart()
+                }
+            }
+            .setNegativeButton("İptal", null)
+            .show()
     }
 
     private fun saveConfig(updateLiveTuning: Boolean = false) {
         if (isPopulatingUi) return
         ConfigStore.save(this, config)
+        updateApiKeyBanner()
         if (updateLiveTuning) {
             WhisperForegroundService.updateTuning(this)
         }
     }
 
     private fun bindControls() {
+        // Top API Key Banner & Button
+        binding.btnOpenApiKeyDialog.setOnClickListener {
+            showApiKeyDialog(startAfterSave = config.apiKey.isBlank())
+        }
+        binding.cardApiKeyBanner.setOnClickListener {
+            showApiKeyDialog(startAfterSave = config.apiKey.isBlank())
+        }
+
         // Primary Start / Stop continuous service
         binding.btnStartStop.setOnClickListener {
             if (WhisperStateBus.state.value.isRunning) {
@@ -365,8 +514,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun requestPermissionsAndStart() {
         if (config.apiKey.isBlank()) {
-            Toast.makeText(this, "Lütfen önce aşağıdan Gemini API anahtarınızı girin (veya Demo Fısıltı Testi'ni deneyin).", Toast.LENGTH_LONG).show()
-            binding.etApiKey.requestFocus()
+            showApiKeyDialog(startAfterSave = true)
             return
         }
 
