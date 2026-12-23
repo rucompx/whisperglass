@@ -18,7 +18,9 @@ import kotlin.math.sqrt
  * - Exact 512-pt STFT / 256-sample hop (16 ms) periodic sqrt(Hann) COLA overlap-add.
  * - Runs ~2.5 ms per 16 ms hop (~5 ms per 32 ms AudioRecord frame) on mobile CPU.
  */
-class NeuralSpeechEnhancer(context: Context) {
+class NeuralSpeechEnhancer(modelFile: File) {
+
+    constructor(context: Context) : this(extractOnnxAsset(context, MODEL_ASSET, "gtcrn_simple.onnx"))
 
     companion object {
         const val N_FFT = 512
@@ -55,7 +57,6 @@ class NeuralSpeechEnhancer(context: Context) {
     private val mixBuf = FloatArray(BINS * 2)
 
     init {
-        val modelFile = ensureAssetFile(context, MODEL_ASSET, "gtcrn_simple.onnx")
         val opts = OrtSession.SessionOptions().apply {
             setIntraOpNumThreads(1)
             setInterOpNumThreads(1)
@@ -214,17 +215,6 @@ class NeuralSpeechEnhancer(context: Context) {
             }
             len = len shl 1
         }
-    }
-
-    private fun ensureAssetFile(context: Context, assetPath: String, outName: String): File {
-        val dir = File(context.filesDir, "onnx_models").apply { mkdirs() }
-        val dst = File(dir, outName)
-        if (!dst.exists() || dst.length() < 1000) {
-            context.assets.open(assetPath).use { inp ->
-                dst.outputStream().use { out -> inp.copyTo(out) }
-            }
-        }
-        return dst
     }
 
     fun close() {

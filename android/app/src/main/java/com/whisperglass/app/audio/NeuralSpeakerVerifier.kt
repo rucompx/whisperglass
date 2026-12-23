@@ -33,7 +33,12 @@ data class NeuralVoiceScore(
  * - Multi-window enrollment from a single effortless recording (full + halves + centroid, up to 6 templates)
  * - Length-adaptive & sticky-turn verification for rock-solid bilingual (TR + EN) wearer exclusion
  */
-class NeuralSpeakerVerifier(private val context: Context) {
+class NeuralSpeakerVerifier(modelFile: File, private val profileFile: File) {
+
+    constructor(context: Context) : this(
+        extractOnnxAsset(context, MODEL_ASSET, "campplus_int8.onnx"),
+        File(context.filesDir, PROFILE_FILE)
+    )
 
     companion object {
         private const val SAMPLE_RATE = 16000
@@ -44,8 +49,17 @@ class NeuralSpeakerVerifier(private val context: Context) {
         private const val EMB_DIM = 512
         private const val MAX_TEMPLATES = 12
         private const val MODEL_ASSET = "models/campplus_int8.onnx"
-        // v2 profile file (exact Kaldi Hamming + 32768-scale embeddings)
-        private const val PROFILE_FILE = "neural_wearer_embeddings_v2.json"
+
+        // CAM++ halves the frame rate, then average-pools in windows of 100 with ceil_mode=1. With a partial
+        // last window ONNX Runtime 1.22 returns NaN or run-to-run different embeddings for many clip lengths.
+        // A multiple of 200 input frames never produces a partial window.
+        private const val POOL_ALIGN_FRAMES = 200
+
+        // v3: embeddings from pool-aligned features. v2 templates can hold corrupted vectors, so they are not
+        // migrated: the wearer has to enroll again.
+        private const val PROFILE_FILE = "neural_wearer_embeddings_v3.json"
+        private val LEGACY_PROFILE_FILES =
+            listOf("neural_wearer_embeddings_v1.json", "neural_wearer_embeddings_v2.json")
 
         fun getSavedTemplateCount(context: Context): Int {
             val f = File(context.filesDir, PROFILE_FILE)
@@ -71,8 +85,7 @@ class NeuralSpeakerVerifier(private val context: Context) {
         fun clearSavedProfile(context: Context) {
             try {
                 File(context.filesDir, PROFILE_FILE).delete()
-                // Also remove legacy v1 profile if present
-                File(context.filesDir, "neural_wearer_embeddings_v1.json").delete()
+                for (legacy in LEGACY_PROFILE_FILES) File(context.filesDir, legacy).delete()
             } catch (_: Throwable) {}
         }
     }
@@ -96,7 +109,6 @@ class NeuralSpeakerVerifier(private val context: Context) {
     private var sessionCount: Int = 0
 
     init {
-        val modelFile = ensureAssetFile(context, MODEL_ASSET, "campplus_int8.onnx")
         val opts = OrtSession.SessionOptions().apply {
             setIntraOpNumThreads(2)
             setInterOpNumThreads(1)
@@ -117,7 +129,10 @@ class NeuralSpeakerVerifier(private val context: Context) {
         templates = emptyList()
         centroid = null
         sessionCount = 0
-        clearSavedProfile(context)
+        try {
+            profileFile.delete()
+            for (legacy in LEGACY_PROFILE_FILES) File(profileFile.parentFile, legacy).delete()
+        } catch (_: Throwable) {}
     }
 
     /**
@@ -223,9 +238,10 @@ class NeuralSpeakerVerifier(private val context: Context) {
 
     @Synchronized
     fun computeEmbedding(audio: FloatArray): FloatArray? {
-        val fbank = computeKaldiFbank80(audio) ?: return null
+        val rawFbank = computeKaldiFbank80(audio) ?: return null
+        if (rawFbank.size / N_MELS < 12) return null
+        val fbank = wrapToPoolBoundary(rawFbank)
         val numFrames = fbank.size / N_MELS
-        if (numFrames < 12) return null
 
         var tensor: OnnxTensor? = null
         var result: OrtSession.Result? = null
@@ -235,13 +251,22 @@ class NeuralSpeakerVerifier(private val context: Context) {
             result = session.run(mapOf("feats" to tensor))
             @Suppress("UNCHECKED_CAST")
             val rawOut = result[0].value as Array<FloatArray>
-            l2Normalize(rawOut[0])
+            // A non-finite vector must never reach the profile or a similarity score.
+            l2Normalize(rawOut[0]).takeIf { emb -> emb.all { it.isFinite() } }
         } catch (_: Throwable) {
             null
         } finally {
             try { result?.close() } catch (_: Throwable) {}
             try { tensor?.close() } catch (_: Throwable) {}
         }
+    }
+
+    /** Repeats the (already mean-normalized) frames from the start up to the next multiple of 200 frames. */
+    private fun wrapToPoolBoundary(fbank: FloatArray): FloatArray {
+        val frames = fbank.size / N_MELS
+        val aligned = (frames + POOL_ALIGN_FRAMES - 1) / POOL_ALIGN_FRAMES * POOL_ALIGN_FRAMES
+        if (aligned == frames) return fbank
+        return FloatArray(aligned * N_MELS) { i -> fbank[i % fbank.size] }
     }
 
     /**
@@ -425,11 +450,11 @@ class NeuralSpeakerVerifier(private val context: Context) {
             .put("version", 2)
             .put("sessions", sessions)
             .put("templates", outer)
-        File(context.filesDir, PROFILE_FILE).writeText(obj.toString())
+        profileFile.writeText(obj.toString())
     }
 
     private fun loadFromDisk() {
-        val f = File(context.filesDir, PROFILE_FILE)
+        val f = profileFile
         if (!f.exists()) return
         try {
             val obj = JSONObject(f.readText())
@@ -449,17 +474,6 @@ class NeuralSpeakerVerifier(private val context: Context) {
             centroid = null
             sessionCount = 0
         }
-    }
-
-    private fun ensureAssetFile(context: Context, assetPath: String, outName: String): File {
-        val dir = File(context.filesDir, "onnx_models").apply { mkdirs() }
-        val dst = File(dir, outName)
-        if (!dst.exists() || dst.length() < 1000) {
-            context.assets.open(assetPath).use { inp ->
-                dst.outputStream().use { out -> inp.copyTo(out) }
-            }
-        }
-        return dst
     }
 
     fun close() {

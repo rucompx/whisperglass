@@ -3,6 +3,8 @@ package com.whisperglass.app.audio
 import android.os.SystemClock
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.PriorityBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -53,7 +55,13 @@ class SpeechSegmentPipeline(
     private val speechEnhancer: NeuralSpeechEnhancer?,
     private val onVadMeter: (db: Int, vadProb: Float, inSpeech: Boolean) -> Unit,
     private val onSpeakerChecked: (isWearer: Boolean, simPct: Int, isNear: Boolean) -> Unit,
-    private val onQueueDepthChanged: (depth: Int) -> Unit
+    private val onQueueDepthChanged: (depth: Int) -> Unit,
+    // Both are injectable so the replay harness can run faster than real time and stay deterministic:
+    // it passes the audio position as the clock and an inline executor.
+    private val clock: () -> Long = { SystemClock.elapsedRealtime() },
+    private val verifyExecutor: Executor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "WhisperNeuralVerify").apply { priority = Thread.NORM_PRIORITY }
+    }
 ) {
     companion object {
         private const val SAMPLE_RATE = 16000
@@ -82,9 +90,6 @@ class SpeechSegmentPipeline(
     private val running = AtomicBoolean(false)
     private val seqGen = AtomicLong(0L)
     private val queue = PriorityBlockingQueue<QueuedUtterance>()
-    private val verifyExecutor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "WhisperNeuralVerify").apply { priority = Thread.NORM_PRIORITY }
-    }
 
     @Volatile private var lastWearerVerifiedMs: Long = 0L
     @Volatile private var lastPassedCleanSpeech: FloatArray? = null
@@ -290,7 +295,7 @@ class SpeechSegmentPipeline(
             // Stage 2: On-device Neural Speaker Verification on PURE VAD SPEECH ONLY
             var simPct = 0
             if (voiceIdEnabled && speakerVerifier.hasProfile()) {
-                val now = SystemClock.elapsedRealtime()
+                val now = clock()
                 val stickyBoost = (now - lastWearerVerifiedMs) <= WEARER_STICKY_WINDOW_MS
                 val score = speakerVerifier.verifyCleanSpeech(
                     vadSpeechFloat = speechAudio,
@@ -344,7 +349,7 @@ class SpeechSegmentPipeline(
         verifyExecutor.execute {
             val ok = speakerVerifier.enrollCleanSpeech(clip, replaceExisting = false)
             if (ok) {
-                lastWearerVerifiedMs = SystemClock.elapsedRealtime()
+                lastWearerVerifiedMs = clock()
                 onDone(speakerVerifier.templateCount())
             } else {
                 onDone(0)
@@ -405,6 +410,6 @@ class SpeechSegmentPipeline(
 
     fun shutdown() {
         stop()
-        verifyExecutor.shutdownNow()
+        (verifyExecutor as? ExecutorService)?.shutdownNow()
     }
 }

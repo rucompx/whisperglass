@@ -26,7 +26,7 @@ This file gives any AI coding agent (Antigravity, Claude Code, Cursor, Codex, Gi
 whisperglass/
 ├── AGENTS.md                   # This agent handoff guide
 ├── CLAUDE.md                   # Pointer to AGENTS.md for Claude Code
-├── ARCHITECTURE.md             # Full v2.4.3 system & neural pipeline architecture
+├── ARCHITECTURE.md             # Full v2.5.0 system & neural pipeline architecture
 ├── README.md                   # User overview, APK download links & quick start
 ├── android/                    # Native Kotlin Android project (compileSdk 35, minSdk 26, JDK 17)
 │   ├── gradlew / gradlew.bat   # Portable Gradle 8.8 wrapper
@@ -56,9 +56,13 @@ whisperglass/
 │           │   └── WhisperStateBus.kt               # StateFlow UI state & live log ring buffer
 │           └── ui/
 │               └── MainActivity.kt                  # 100% English Material UI, inset-safe Top App Bar, version badge, What's New dialog
-├── releases/                   # Pre-built signed APKs (WhisperGlass-vX.Y.Z.apk & WhisperGlass-latest.apk)
+├── android/app/src/test/       # JVM unit tests (./gradlew testDebugUnitTest): output gate + replay harness
+├── scripts/make-synthetic-corpus.sh  # espeak-ng speech corpus for the replay harness in CI
+├── .github/workflows/android.yml  # CI: unit tests + debug build on every push to main and every pull request
 └── web/                        # Early browser prototype (reference only)
 ```
+
+`releases/WhisperGlass-latest.apk` is the ONLY APK in git. Its raw URL is the public download link and must keep working: `https://raw.githubusercontent.com/rucompx/whisperglass/main/releases/WhisperGlass-latest.apk`. Versions up to v2.4.3 stay downloadable from their tags.
 
 ---
 
@@ -71,12 +75,17 @@ whisperglass/
 2. **CAM++ Speaker Verification (`NeuralSpeakerVerifier.kt`):**
    - **DO NOT** feed pre-roll/trailing silence frames into CAM++ — silence poisons Cepstral Mean Normalization (CMN) and drops same-speaker cosine similarity from `~0.67` down to `~0.33`. `SpeechSegmentPipeline` intentionally maintains a separate pure-VAD speech buffer for CAM++.
    - **DO NOT** change the Kaldi Fbank parameters: `Hamming` window, `32768f` int16 amplitude scaling, DC removal before `0.97` pre-emphasis, 80 Mel bins (`20–7600 Hz`), per-utterance CMN.
-   - Default threshold is `0.35f` (stored under key `voiceMatchThreshold_v22`), with up to `12` online-learned templates (`neural_wearer_embeddings_v2.json`).
+   - **DO NOT** remove `wrapToPoolBoundary()`. CAM++ has 52 `AveragePool` nodes (window 100, `ceil_mode=1`) after a 2x frame reduction. With a partial last window, ONNX Runtime 1.22 returns NaN or different values on every run. Features must be a multiple of 200 frames.
+   - Default threshold is `0.35f` (stored under key `voiceMatchThreshold_v22`), with up to `12` online-learned templates (`neural_wearer_embeddings_v3.json`).
 3. **Turkish SOV Long-Speech Endpointing (`SpeechSegmentPipeline.kt`):**
    - Keeps continuous speech intact up to **5.5s** (`SOFT_CLAUSE_SPLIT_FRAMES`), splits on the first **160 ms** natural breath between **5.5s–10.5s**, and hard-splits at **10.5s** (`MAX_SPEECH_FRAMES`) with **384 ms** (`OVERLAP_CARRY_FRAMES`) overlap carry-over so the sentence-final Turkish verb is never severed.
 4. **Smart-Glasses Idle LED & Battery (`NativeAudioEngine.kt` & `WhisperForegroundService.kt`):**
    - `AudioTrack` starts paused, wakes on demand with a **60 ms** silent lead-in (`btWakeLeadIn`) so Bluetooth A2DP glasses never clip word #1, and pauses/flushes via `pauseTrackIdle()` (guarded by `playbackLock`) after ~1.08s of silence.
    - `MediaSession` starts in `STATE_PAUSED` (`isActive = false`) and requests `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` only during active playback.
+   - `isPlaybackBusy()` follows the scheduled audio duration (`playbackEndsAtMs` + 250 ms), NOT `isCurrentlyPlaying`. The idle-pause timer keeps `isCurrentlyPlaying` true for ~1.08s; if the queue consumer waits on it, every turn loses ~1s.
+5. **Output Gate (`TurnTranslationGate.kt`):**
+   - The input transcript arrives in pieces and a rejection is final. Reject mid-stream only on confident English (two or more distinct unambiguous English words). Weak evidence waits for the forced decision.
+   - Words in `AMBIGUOUS_WORDS` (`her`, `on`, `at`, `can`, `he`...) are also everyday Turkish words. They count as English only next to an unambiguous English word. Add every new collision there, and add a case to `TurnTranslationGateTest`.
 
 ### Gemini Live API (`GeminiLiveClient.kt`)
 - Endpoint: `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=...`
@@ -101,9 +110,25 @@ cd android
 # Debug APK (works anywhere, no keystore required)
 ./gradlew assembleDebug --no-daemon
 
-# Release APK (uses android/app/whisperglass-release.jks if present, otherwise falls back cleanly to debug signing)
+# Release APK (signs with android/app/whisperglass-release.jks; no keystore = debug signing)
 ./gradlew assembleRelease --no-daemon
+
+# Unit tests (pure JVM, no device)
+./gradlew testDebugUnitTest --no-daemon
 ```
+
+Release signing reads `WG_STORE_PASS` and `WG_KEY_PASS` from the environment, or from Gradle properties of the same name in `~/.gradle/gradle.properties`. If the keystore is present and a password is missing, the release build fails on purpose.
+
+### Replay harness (measure audio changes without a phone)
+
+`android/app/src/test/java/com/whisperglass/app/replay/` runs WAV recordings through the real on-device chain on the JVM: 140 Hz HPF → GTCRN → Silero VAD → SOV endpointing → CAM++ own-voice check → queue. It uses the production classes and the bundled ONNX models. It stops where the network starts: nothing is sent to Gemini, so it does not measure translation quality or end-to-end latency.
+
+- **Any change to `SpeechSegmentPipeline`, `NeuralSpeakerVerifier`, `NeuralSpeechEnhancer`, `SileroVadEngine` or their thresholds must run the harness before and after, and report both numbers.**
+- A corpus is a folder of WAV files (any sample rate, mono or stereo) plus `corpus.json`. The format is documented at the top of `ReplayCorpus.kt`. Each recording is `other` (must pass), `wearer` (must be muted) or `none` (music/noise: no segment at all).
+- Your own corpus: `WG_CORPUS_DIR=/path/to/corpus ./gradlew testDebugUnitTest --no-daemon`. The report goes to `android/app/build/reports/replay/<name>.md` and to the build log.
+- **Recordings of real people are private. NEVER commit them to this public repository.** Keep the corpus outside the repo (`corpus/` is git-ignored as a safety net).
+- CI builds a synthetic corpus with `scripts/make-synthetic-corpus.sh` (espeak-ng voices, no real person). It proves that speech flows through the chain and guards the endpointing rules. It is NOT evidence of real-world accuracy: formant-synthesis voices are not human speakers.
+- `ReplayHarness.enroll()` copies the constants of `WearerVoiceEnrollmentSession.runAutoEnrollment` (85 Hz HPF, VAD 0.40, -48 dB, 105 frames). If you change one, change the other.
 
 Output APKs:
 - Debug: `android/app/build/outputs/apk/debug/app-debug.apk`
@@ -113,10 +138,11 @@ Output APKs:
 
 ## 5. Security & Release Rules
 
-- **NEVER commit `*.jks`, `*.keystore`, `local.properties`, or any Gemini API keys** to this public repository.
+- **NEVER commit `*.jks`, `*.keystore`, `local.properties`, keystore passwords, or any Gemini API keys** to this public repository. Do not add a password fallback to `build.gradle.kts`.
+- **NEVER commit any `*.apk` except `releases/WhisperGlass-latest.apk`**, and that one only for a real release: each new copy adds ~48 MB to the git history forever. Sign it with the release key, or installed apps cannot update (see `test_key` below).
 - When bumping a release:
   1. Increment `versionCode` and update `versionName` in `android/app/build.gradle.kts`.
   2. Update `showWhatsNewDialog()` in `android/app/src/main/java/com/whisperglass/app/ui/MainActivity.kt` (keep 100% English).
   3. Update `README.md` with the new version link.
-  4. Verify signature (`apksigner verify`) and badging (`aapt2 dump badging`).
-  5. Place signed APKs in `releases/WhisperGlass-vX.Y.Z.apk` and `releases/WhisperGlass-latest.apk`, commit, push to `main`, and create a matching GitHub Release tag `vX.Y.Z`.
+  4. Merge to `main`, then run the **Signed release** workflow (Actions tab, or `gh workflow run release.yml`). It runs the tests, builds with the release key, checks signature / certificate / versionCode against the published APK (`scripts/check-release-apk.sh`), replaces `releases/WhisperGlass-latest.apk` on `main` and creates the GitHub Release. `-f publish=false` builds and checks only. `-f test_key=true` signs with a throwaway key and needs no secrets: a different key on every run, so users must uninstall first. Use it only when the owner asks. v2.5.0 was published this way; the next release-key version also needs one uninstall.
+  5. The workflow needs the repository secrets `WG_KEYSTORE_B64`, `WG_STORE_PASS` and `WG_KEY_PASS`. Only the repository owner sets them. NEVER print them in a log or add them to a `pull_request` workflow.

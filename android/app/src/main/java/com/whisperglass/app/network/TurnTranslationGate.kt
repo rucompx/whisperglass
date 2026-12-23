@@ -11,7 +11,11 @@ import java.util.Locale
  *
  * Works with ~150-250 ms lookahead buffering on the first audio chunks of a turn:
  * 1) Gemini "SKIP" sentinel -> instant 100% silent drop
- * 2) Deterministic Turkish-vs-English classifier on `inputTranscription` -> instant drop if English
+ * 2) Deterministic Turkish-vs-English classifier on `inputTranscription` -> drop if English.
+ *    The transcript arrives in pieces, and a rejection is final. So a mid-stream rejection needs at
+ *    least two distinct unambiguous English words; weaker evidence waits for the end-of-buffer decision.
+ *    Words that are also ordinary Turkish words ("her" = every, "on" = ten, "at", "can", "he"...) count
+ *    as English only next to an unambiguous English word.
  * 3) Echo/paraphrase detector (input == output word overlap >= 60%) -> instant drop
  */
 class TurnTranslationGate(
@@ -53,6 +57,17 @@ class TurnTranslationGate(
             "three", "because", "if", "then", "but", "and", "or", "for", "to", "of", "in", "on", "at",
             "bye", "goodbye", "see", "later", "morning", "night", "doing", "working", "trying", "test",
             "testing", "voice", "glasses", "phone", "check", "checking", "still", "again", "stop"
+        )
+
+        /**
+         * Members of [ENGLISH_WORDS] that are also everyday Turkish words once folded to ASCII:
+         * her (every), on (ten), at (horse / throw), can (life, dear), he (dialect "yes"), it (dog / push),
+         * in (get down), not (note, grade), of (sigh), say (count), ok (arrow), but (thigh), his (feeling),
+         * had (limit), has (pure), am, hey, test, stop. Alone they prove nothing about the language.
+         */
+        private val AMBIGUOUS_WORDS = setOf(
+            "her", "on", "at", "can", "he", "it", "in", "not", "of", "say", "ok", "but", "his",
+            "had", "has", "am", "hey", "test", "stop"
         )
     }
 
@@ -147,12 +162,14 @@ class TurnTranslationGate(
 
         // 2. Deterministic English input detection on inputTranscription (TR_TO_EN mode)
         if (inText.length >= 3) {
-            val langVerdict = classifyLanguage(inText)
-            if (langVerdict == LangVerdict.ENGLISH) {
+            val lang = classifyLanguage(inText)
+            // A rejection is final and the transcript may still be partial: reject mid-stream only on
+            // confident English. Weak English evidence stays buffered until the forced decision.
+            if (lang.verdict == LangVerdict.ENGLISH && (forceFinalize || lang.confidentEnglish)) {
                 rejectTurn("English speech muted (TR→EN filter): \"$inText\"")
                 return
             }
-            if (langVerdict == LangVerdict.TURKISH && outText.length >= 4 && !outCleanUpper.startsWith("SK")) {
+            if (lang.verdict == LangVerdict.TURKISH && outText.length >= 4 && !outCleanUpper.startsWith("SK")) {
                 approveAndFlushPending()
                 return
             }
@@ -167,7 +184,7 @@ class TurnTranslationGate(
         // 4. Approve once we have a non-SKIP output of >= 6 chars and no English input match,
         // or when forced after buffer cap
         if (forceFinalize) {
-            if (inText.isNotEmpty() && classifyLanguage(inText) == LangVerdict.ENGLISH) {
+            if (inText.isNotEmpty() && classifyLanguage(inText).verdict == LangVerdict.ENGLISH) {
                 rejectTurn("English speech muted")
             } else {
                 approveAndFlushPending()
@@ -198,26 +215,36 @@ class TurnTranslationGate(
 
     private enum class LangVerdict { TURKISH, ENGLISH, UNKNOWN }
 
-    private fun classifyLanguage(text: String): LangVerdict {
-        var trScore = 0
-        var enScore = 0
+    private class LangScore(val verdict: LangVerdict, val confidentEnglish: Boolean)
 
+    private fun classifyLanguage(text: String): LangScore {
+        var trScore = 0
         for (ch in text) {
             if (ch in TURKISH_CHARS) trScore += 3
         }
 
-        val tokens = tokenizeAscii(text)
-        for (tok in tokens) {
+        val strongEnglish = HashSet<String>()
+        var englishTokens = 0
+        for (tok in tokenizeAscii(text)) {
             if (tok in TURKISH_WORDS) trScore += 2
-            if (tok in ENGLISH_WORDS) enScore += 2
+            if (tok in ENGLISH_WORDS) {
+                englishTokens++
+                if (tok !in AMBIGUOUS_WORDS) strongEnglish.add(tok)
+            }
         }
+        // Ambiguous words count only when at least one unambiguous English word is present.
+        val enScore = if (strongEnglish.isNotEmpty()) englishTokens * 2 else 0
 
-        return when {
+        val verdict = when {
             enScore >= 2 && trScore == 0 -> LangVerdict.ENGLISH
             enScore >= trScore + 4 -> LangVerdict.ENGLISH
             trScore >= 2 && trScore >= enScore -> LangVerdict.TURKISH
             else -> LangVerdict.UNKNOWN
         }
+        return LangScore(
+            verdict = verdict,
+            confidentEnglish = verdict == LangVerdict.ENGLISH && strongEnglish.size >= 2
+        )
     }
 
     private fun isEnglishEcho(input: String, output: String): Boolean {
@@ -230,7 +257,9 @@ class TurnTranslationGate(
     }
 
     private fun tokenizeAscii(s: String): List<String> {
-        val norm = s.lowercase(Locale.ROOT)
+        // 'İ' lowercases to "i" + U+0307 under Locale.ROOT; fold it first so "İyi" stays one token.
+        val norm = s.replace('İ', 'i')
+            .lowercase(Locale.ROOT)
             .replace("'", "")
             .replace("’", "")
             .replace('ğ', 'g')

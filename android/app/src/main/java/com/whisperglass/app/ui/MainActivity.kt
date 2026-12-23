@@ -158,13 +158,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun showWhatsNewDialog() {
         val message = """
-            • Smart-Glasses Idle LED & Battery Saver — AudioTrack & MediaSession now automatically sleep ~1s after each whisper (with a 60ms Bluetooth wake lead-in so word #1 is never clipped), turning OFF the glasses' status light and saving battery during silence!
+            • Please enroll your voice again — Voice recognition had a bug that could store a wrong voice profile. It is fixed, and it needs one new recording of your voice (about 4 seconds).
 
-            • Smart Long-Speech Translation (Turkish SOV) — Keeps long Turkish sentences intact up to 5.5–10.5s (splitting only on natural breaths or with overlap) so the final verb is never chopped.
+            • More reliable own-voice mute — The app now gives the same voice match result every time, for short and long sentences.
 
-            • Strict Translator-Only Lock — Never answers Turkish questions as an AI assistant; translates the question itself cleanly.
+            • Fewer missed translations — Turkish sentences that start with words such as "Her", "On" or "Can" are no longer mistaken for English.
 
-            • On-Device Neural Music & Cafe Filter (GTCRN) — Strips background music/noise by ~18 dB while keeping 97%+ of distant quiet voices & regional dialects.
+            • Faster in long conversations — The app no longer waits about one second between two translated sentences.
         """.trimIndent()
 
         AlertDialog.Builder(this)
