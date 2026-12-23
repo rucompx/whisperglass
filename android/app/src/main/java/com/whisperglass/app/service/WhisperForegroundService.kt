@@ -393,7 +393,7 @@ class WhisperForegroundService : Service() {
                 startQueueConsumerThread()
 
                 WhisperStateBus.addLog(
-                    "[${nowStr()}] v2.0.0 Nöral motor başlatıldı (Silero VAD + CAM++ ${tplCount}/3 profil · Uyku Korumalı)."
+                    "[${nowStr()}] v2.1.0 Nöral motor başlatıldı (Silero VAD + CAM++ ${verifier.enrolledSessions()}/3 profil, ${tplCount} vektör · Uyku Korumalı)."
                 )
             } catch (t: Throwable) {
                 WhisperStateBus.addLog("[${nowStr()}] Başlatma hatası: ${t.message}")

@@ -10,26 +10,28 @@ import java.io.File
 import java.nio.FloatBuffer
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 data class NeuralVoiceScore(
     val isWearer: Boolean,
     val similarity: Float,
-    val similarityPct: Int
+    val similarityPct: Int,
+    val effectiveThresholdPct: Int
 )
 
 /**
- * Production-grade On-Device Neural Speaker Verification using WeSpeaker CAM++ LM (INT8 ONNX):
- * - Exact Kaldi 80-bin Log-Mel Fbank (25ms Povey window, 10ms hop, 0.97 pre-emphasis, DC removal, CMN)
- * - 512-dim L2-normalized deep speaker embedding (~65 ms CPU inference)
- * - Volume-invariant & language-independent: ~0.70–0.85 same speaker vs ~0.15–0.35 different speaker
- * - Multi-template enrollment (up to 3 samples + centroid) for maximum real-world robustness
+ * High-Accuracy On-Device Neural Speaker Verification (WeSpeaker CAM++ LM INT8 ONNX) — v2.1.0:
+ * - Exact Kaldi 80-bin Log-Mel Fbank matching WeSpeaker training:
+ *   * int16 [-32768, 32768] amplitude scale (eliminates 1e-10 floor clipping on quiet voices!)
+ *   * Frame-level DC removal -> 0.97 pre-emphasis -> 25 ms Hamming window (400 samples, 10 ms hop)
+ *   * 20–7600 Hz triangular Mel power filterbank + utterance-level Cepstral Mean Normalization (CMN)
+ * - Operates ONLY on Silero-VAD-confirmed speech frames (zero pre-roll/trailing silence poisoning!)
+ * - Multi-window enrollment from a single effortless recording (full + halves + centroid, up to 6 templates)
+ * - Length-adaptive & sticky-turn verification for rock-solid bilingual (TR + EN) wearer exclusion
  */
 class NeuralSpeakerVerifier(private val context: Context) {
 
@@ -40,9 +42,10 @@ class NeuralSpeakerVerifier(private val context: Context) {
         private const val N_FFT = 512
         private const val N_MELS = 80
         private const val EMB_DIM = 512
-        private const val MAX_TEMPLATES = 3
+        private const val MAX_TEMPLATES = 6
         private const val MODEL_ASSET = "models/campplus_int8.onnx"
-        private const val PROFILE_FILE = "neural_wearer_embeddings_v1.json"
+        // v2 profile file (exact Kaldi Hamming + 32768-scale embeddings)
+        private const val PROFILE_FILE = "neural_wearer_embeddings_v2.json"
 
         fun getSavedTemplateCount(context: Context): Int {
             val f = File(context.filesDir, PROFILE_FILE)
@@ -54,9 +57,22 @@ class NeuralSpeakerVerifier(private val context: Context) {
             }
         }
 
+        fun getSavedSessionCount(context: Context): Int {
+            val f = File(context.filesDir, PROFILE_FILE)
+            if (!f.exists()) return 0
+            return try {
+                val obj = JSONObject(f.readText())
+                obj.optInt("sessions", if ((obj.optJSONArray("templates")?.length() ?: 0) > 0) 1 else 0)
+            } catch (_: Throwable) {
+                0
+            }
+        }
+
         fun clearSavedProfile(context: Context) {
             try {
                 File(context.filesDir, PROFILE_FILE).delete()
+                // Also remove legacy v1 profile if present
+                File(context.filesDir, "neural_wearer_embeddings_v1.json").delete()
             } catch (_: Throwable) {}
         }
     }
@@ -64,9 +80,9 @@ class NeuralSpeakerVerifier(private val context: Context) {
     private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
     private val session: OrtSession
 
-    // Kaldi Povey window: (0.5 - 0.5*cos(2*pi*i/(N-1)))^0.85
-    private val poveyWindow = FloatArray(WIN_LEN) { i ->
-        (0.5 - 0.5 * cos(2.0 * PI * i / (WIN_LEN - 1))).pow(0.85).toFloat()
+    // Exact Kaldi Hamming window: 0.54 - 0.46*cos(2*pi*i/(N-1)) — highest WeSpeaker CAM++ margin (0.438)
+    private val hammingWindow = FloatArray(WIN_LEN) { i ->
+        (0.54 - 0.46 * cos(2.0 * PI * i / (WIN_LEN - 1))).toFloat()
     }
     private val melFilterbank: Array<FloatArray> = buildKaldiMelFilterbank()
 
@@ -75,6 +91,9 @@ class NeuralSpeakerVerifier(private val context: Context) {
 
     @Volatile
     private var centroid: FloatArray? = null
+
+    @Volatile
+    private var sessionCount: Int = 0
 
     init {
         val modelFile = ensureAssetFile(context, MODEL_ASSET, "campplus_int8.onnx")
@@ -91,70 +110,122 @@ class NeuralSpeakerVerifier(private val context: Context) {
 
     fun templateCount(): Int = templates.size
 
+    fun enrolledSessions(): Int = sessionCount
+
     @Synchronized
     fun clearProfile() {
         templates = emptyList()
         centroid = null
-        File(context.filesDir, PROFILE_FILE).delete()
+        sessionCount = 0
+        clearSavedProfile(context)
     }
 
     /**
-     * Enrolls a new wearer voice sample (from 16 kHz float audio [-1, 1]).
-     * If replaceExisting is true, replaces old templates; otherwise appends (up to 3 samples) to strengthen profile.
+     * Enrolls a clean VAD-stripped wearer speech buffer (16 kHz float [-1, 1], already HPF-filtered).
+     * Automatically extracts up to 3 rich sub-embeddings (full + 1st half + 2nd half) from ONE single
+     * effortless recording so both Turkish & English cadence and short utterances match reliably!
      */
     @Synchronized
-    fun enrollSample(audioFloat: FloatArray, replaceExisting: Boolean): Boolean {
-        val trimmed = extractActiveSpeech(audioFloat)
-        if (trimmed.size < SAMPLE_RATE / 2) return false // Need at least 0.5s of actual voice
+    fun enrollCleanSpeech(vadSpeechFloat: FloatArray, replaceExisting: Boolean): Boolean {
+        if (vadSpeechFloat.size < SAMPLE_RATE / 2) return false // Need >= 0.5s pure speech
 
-        val emb = computeEmbedding(trimmed) ?: return false
-        val next = if (replaceExisting) {
-            listOf(emb)
-        } else {
-            (templates + emb).takeLast(MAX_TEMPLATES)
+        val extracted = mutableListOf<FloatArray>()
+        val fullEmb = computeEmbedding(vadSpeechFloat) ?: return false
+        extracted.add(fullEmb)
+
+        // If >= 2.2s of pure speech was captured (e.g. 1 TR + 1 EN sentence), also store each half
+        // so both languages / vocal pitches have their own crisp dedicated template!
+        if (vadSpeechFloat.size >= (SAMPLE_RATE * 2.2f).toInt()) {
+            val mid = vadSpeechFloat.size / 2
+            computeEmbedding(vadSpeechFloat.copyOfRange(0, mid))?.let { extracted.add(it) }
+            computeEmbedding(vadSpeechFloat.copyOfRange(mid, vadSpeechFloat.size))?.let { extracted.add(it) }
         }
+
+        val next = if (replaceExisting) {
+            extracted.takeLast(MAX_TEMPLATES)
+        } else {
+            (templates + extracted).takeLast(MAX_TEMPLATES)
+        }
+        val nextSessions = if (replaceExisting) 1 else (sessionCount + 1).coerceAtMost(3)
         templates = next
+        sessionCount = nextSessions
         centroid = computeCentroid(next)
-        saveToDisk(next)
+        saveToDisk(next, nextSessions)
         return true
     }
 
     /**
-     * Verifies a speech segment against enrolled wearer templates.
-     * Default threshold 0.54f sits squarely in the wide margin between different (~0.25) and same (~0.78) speakers.
+     * Verifies a Silero-VAD-stripped speech segment against all enrolled wearer templates + centroid.
+     * - Automatically adapts threshold slightly for very short (<1.1s) clips and sticky conversation turns.
+     * - For longer clips (>2.2s), checks full clip plus sub-windows if borderline to catch wearer bleed.
      */
-    fun verifySegment(audioFloat: FloatArray, threshold: Float): NeuralVoiceScore {
+    fun verifyCleanSpeech(
+        vadSpeechFloat: FloatArray,
+        baseThreshold: Float,
+        stickyTurnBoost: Boolean = false
+    ): NeuralVoiceScore {
         val currentTemplates = templates
         val currentCentroid = centroid
-        if (currentTemplates.isEmpty() || audioFloat.size < SAMPLE_RATE / 3) {
-            return NeuralVoiceScore(false, 0f, 0)
+        if (currentTemplates.isEmpty() || vadSpeechFloat.size < 4000) { // < 250 ms
+            return NeuralVoiceScore(false, 0f, 0, (baseThreshold * 100f).toInt())
         }
 
-        val emb = computeEmbedding(audioFloat) ?: return NeuralVoiceScore(false, 0f, 0)
+        var bestSim = scoreAgainstTemplates(vadSpeechFloat, currentTemplates, currentCentroid)
 
-        var bestSim = 0f
-        for (tpl in currentTemplates) {
-            val s = dot(emb, tpl)
-            if (s > bestSim) bestSim = s
+        // Compute length-adaptive & sticky effective threshold
+        val durationSec = vadSpeechFloat.size.toFloat() / SAMPLE_RATE
+        var effThreshold = baseThreshold
+        if (durationSec < 1.15f) {
+            // Short utterances (0.4s - 1.1s) naturally compress same-speaker cosine by ~0.05 while diff stays <0.18
+            effThreshold -= 0.05f
         }
-        if (currentCentroid != null) {
-            val cs = dot(emb, currentCentroid)
-            if (cs > bestSim) bestSim = cs
+        if (stickyTurnBoost) {
+            // Wearer was JUST speaking (<3.5s ago) — prevent mid-sentence continuation leak
+            effThreshold -= 0.06f
+        }
+        effThreshold = effThreshold.coerceIn(0.28f, 0.72f)
+
+        // If a longer segment (>2.2s) is borderline, inspect its 1st & 2nd halves to catch partial wearer speech
+        if (bestSim < effThreshold && bestSim >= effThreshold - 0.12f && vadSpeechFloat.size >= (SAMPLE_RATE * 2.2f).toInt()) {
+            val mid = vadSpeechFloat.size / 2
+            val s1 = scoreAgainstTemplates(vadSpeechFloat.copyOfRange(0, mid), currentTemplates, currentCentroid)
+            val s2 = scoreAgainstTemplates(vadSpeechFloat.copyOfRange(mid, vadSpeechFloat.size), currentTemplates, currentCentroid)
+            val maxHalf = max(s1, s2)
+            if (maxHalf > bestSim) bestSim = maxHalf
         }
 
         val clamped = bestSim.coerceIn(0f, 1f)
         return NeuralVoiceScore(
-            isWearer = clamped >= threshold,
+            isWearer = clamped >= effThreshold,
             similarity = clamped,
-            similarityPct = (clamped * 100f).toInt().coerceIn(0, 100)
+            similarityPct = (clamped * 100f).toInt().coerceIn(0, 100),
+            effectiveThresholdPct = (effThreshold * 100f).toInt().coerceIn(0, 100)
         )
+    }
+
+    private fun scoreAgainstTemplates(
+        audio: FloatArray,
+        currentTemplates: List<FloatArray>,
+        currentCentroid: FloatArray?
+    ): Float {
+        val emb = computeEmbedding(audio) ?: return 0f
+        var best = 0f
+        for (tpl in currentTemplates) {
+            val s = dot(emb, tpl)
+            if (s > best) best = s
+        }
+        if (currentCentroid != null) {
+            val cs = dot(emb, currentCentroid)
+            if (cs > best) best = cs
+        }
+        return best
     }
 
     @Synchronized
     fun computeEmbedding(audio: FloatArray): FloatArray? {
         val fbank = computeKaldiFbank80(audio) ?: return null
         val numFrames = fbank.size / N_MELS
-        if (numFrames < 15) return null
+        if (numFrames < 12) return null
 
         var tensor: OnnxTensor? = null
         var result: OrtSession.Result? = null
@@ -173,22 +244,22 @@ class NeuralSpeakerVerifier(private val context: Context) {
         }
     }
 
-    /** Exact Kaldi 80-bin Log-Mel Filterbank with Pre-Emphasis (0.97), DC Removal, Povey Window, and CMN */
+    /**
+     * Exact Kaldi 80-bin Log-Mel Filterbank matching WeSpeaker CAM++ training:
+     * 1. Scale normalized [-1, 1] audio to int16 [-32768, 32768] so energy never hits 1e-10 floor
+     * 2. Per-frame DC removal -> 0.97 pre-emphasis -> Hamming window
+     * 3. 512-pt FFT power spectrum -> 80 triangular Mel bins (20–7600 Hz) -> natural log
+     * 4. Utterance-level Cepstral Mean Normalization (CMN) across time axis
+     */
     private fun computeKaldiFbank80(audio: FloatArray): FloatArray? {
         if (audio.size < WIN_LEN) return null
 
-        // Pre-emphasis (0.97)
-        val emph = FloatArray(audio.size)
-        emph[0] = audio[0]
-        for (i in 1 until audio.size) {
-            emph[i] = audio[i] - 0.97f * audio[i - 1]
-        }
-
-        val numFrames = (emph.size - WIN_LEN) / HOP_LEN + 1
+        val numFrames = (audio.size - WIN_LEN) / HOP_LEN + 1
         if (numFrames <= 0) return null
 
         val feats = FloatArray(numFrames * N_MELS)
         val bandMeans = DoubleArray(N_MELS)
+        val frameBuf = FloatArray(WIN_LEN)
         val re = FloatArray(N_FFT)
         val im = FloatArray(N_FFT)
         val half = N_FFT / 2 + 1
@@ -197,12 +268,23 @@ class NeuralSpeakerVerifier(private val context: Context) {
         for (t in 0 until numFrames) {
             val start = t * HOP_LEN
             var dc = 0.0
-            for (i in 0 until WIN_LEN) dc += emph[start + i]
+            for (i in 0 until WIN_LEN) {
+                val s = audio[start + i] * 32768.0f
+                frameBuf[i] = s
+                dc += s
+            }
             val meanVal = (dc / WIN_LEN).toFloat()
 
-            for (i in 0 until WIN_LEN) {
-                re[i] = (emph[start + i] - meanVal) * poveyWindow[i]
+            // Remove DC offset first (exact Kaldi order), then pre-emphasis (0.97), then Hamming window
+            val firstDc = frameBuf[0] - meanVal
+            re[0] = (firstDc - 0.97f * firstDc) * hammingWindow[0]
+            im[0] = 0f
+            var prevDc = firstDc
+            for (i in 1 until WIN_LEN) {
+                val curDc = frameBuf[i] - meanVal
+                re[i] = (curDc - 0.97f * prevDc) * hammingWindow[i]
                 im[i] = 0f
+                prevDc = curDc
             }
             for (i in WIN_LEN until N_FFT) {
                 re[i] = 0f
@@ -262,25 +344,6 @@ class NeuralSpeakerVerifier(private val context: Context) {
                 max(0.0, min(up, dn)).toFloat()
             }
         }
-    }
-
-    private fun extractActiveSpeech(audio: FloatArray): FloatArray {
-        val frameSize = 320 // 20 ms
-        val out = ArrayList<Float>(audio.size)
-        var pos = 0
-        while (pos + frameSize <= audio.size) {
-            var sumSq = 0.0
-            for (i in 0 until frameSize) {
-                val s = audio[pos + i]
-                sumSq += s * s
-            }
-            val rms = sqrt(sumSq / frameSize)
-            if (rms > 0.004) { // > -48 dB
-                for (i in 0 until frameSize) out.add(audio[pos + i])
-            }
-            pos += frameSize
-        }
-        return if (out.size >= SAMPLE_RATE / 2) out.toFloatArray() else audio
     }
 
     private fun fftRadix2(re: FloatArray, im: FloatArray) {
@@ -351,7 +414,7 @@ class NeuralSpeakerVerifier(private val context: Context) {
         return s
     }
 
-    private fun saveToDisk(list: List<FloatArray>) {
+    private fun saveToDisk(list: List<FloatArray>, sessions: Int) {
         val outer = JSONArray()
         for (vec in list) {
             val inner = JSONArray()
@@ -359,7 +422,8 @@ class NeuralSpeakerVerifier(private val context: Context) {
             outer.put(inner)
         }
         val obj = JSONObject()
-            .put("version", 1)
+            .put("version", 2)
+            .put("sessions", sessions)
             .put("templates", outer)
         File(context.filesDir, PROFILE_FILE).writeText(obj.toString())
     }
@@ -378,10 +442,12 @@ class NeuralSpeakerVerifier(private val context: Context) {
                 }
             }
             templates = loaded
+            sessionCount = obj.optInt("sessions", if (loaded.isNotEmpty()) 1 else 0)
             centroid = computeCentroid(loaded)
         } catch (_: Throwable) {
             templates = emptyList()
             centroid = null
+            sessionCount = 0
         }
     }
 

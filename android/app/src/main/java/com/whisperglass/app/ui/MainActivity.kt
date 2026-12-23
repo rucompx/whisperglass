@@ -4,9 +4,6 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.AudioFormat
-import android.media.AudioRecord
-import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -35,6 +32,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.whisperglass.app.R
 import com.whisperglass.app.audio.NeuralSpeakerVerifier
+import com.whisperglass.app.audio.WearerVoiceEnrollmentSession
 import com.whisperglass.app.config.ConfigStore
 import com.whisperglass.app.config.WhisperConfig
 import com.whisperglass.app.config.WhisperMode
@@ -47,8 +45,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -61,7 +57,8 @@ class MainActivity : AppCompatActivity() {
     private var config: WhisperConfig = WhisperConfig()
     private var isPopulatingUi = false
     private var isEnrollingVoice = false
-    private var pendingEnrollReplace = true
+    private var activeEnrollSession: WearerVoiceEnrollmentSession? = null
+    private var pendingVoiceAction: String = "enroll_replace" // enroll_replace | enroll_add | test
     private var settingsVisible = false
 
     private val cameraExecutor = Executors.newSingleThreadExecutor()
@@ -90,7 +87,7 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            runVoiceEnrollment(replaceExisting = pendingEnrollReplace)
+            executePendingVoiceAction()
         } else {
             Toast.makeText(this, "Sesinizi tanıtmak için mikrofon izni gereklidir.", Toast.LENGTH_LONG).show()
         }
@@ -156,9 +153,9 @@ class MainActivity : AppCompatActivity() {
         binding.sbNoiseGate.progress = gateProgress
         binding.tvNoiseGateVal.text = "${config.noiseGateDb} dB"
 
-        // Neural CAM++ threshold range: 40% .. 75% (default 54%)
-        val thresholdPct = (config.voiceMatchThreshold * 100).toInt().coerceIn(40, 75)
-        binding.sbVoiceThreshold.progress = thresholdPct - 40
+        // Neural CAM++ threshold range: 28% .. 65% (default 40%)
+        val thresholdPct = (config.voiceMatchThreshold * 100).toInt().coerceIn(28, 65)
+        binding.sbVoiceThreshold.progress = thresholdPct - 28
         binding.tvVoiceThresholdVal.text = "%$thresholdPct"
 
         binding.swVoiceIdEnabled.isChecked = config.voiceIdEnabled
@@ -201,15 +198,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateVoiceEnrollButton() {
-        val count = NeuralSpeakerVerifier.getSavedTemplateCount(this)
-        WhisperStateBus.update { it.copy(enrolledTemplates = count) }
-        if (count > 0) {
-            val check = if (count >= 3) "✓✓" else "✓"
-            binding.btnEnrollVoice.text = "Ses İzi $check ($count/3)"
+        val sessions = NeuralSpeakerVerifier.getSavedSessionCount(this)
+        val templates = NeuralSpeakerVerifier.getSavedTemplateCount(this)
+        WhisperStateBus.update { it.copy(enrolledTemplates = templates) }
+        if (templates > 0) {
+            val check = if (sessions >= 2) "✓✓" else "✓"
+            binding.btnEnrollVoice.text = "Ses İzi $check ($sessions/3)"
             binding.btnEnrollVoice.setTextColor(getColor(R.color.wg_emerald))
             binding.btnEnrollVoice.strokeColor = android.content.res.ColorStateList.valueOf(getColor(R.color.wg_emerald))
         } else {
-            binding.btnEnrollVoice.text = "Sesimi Tanıt (3 sn)"
+            binding.btnEnrollVoice.text = "Sesimi Tanıt"
             binding.btnEnrollVoice.setTextColor(getColor(R.color.wg_amber))
             binding.btnEnrollVoice.strokeColor = android.content.res.ColorStateList.valueOf(getColor(R.color.wg_amber))
         }
@@ -217,51 +215,54 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleEnrollButtonClick() {
         if (isEnrollingVoice) return
-        val count = NeuralSpeakerVerifier.getSavedTemplateCount(this)
-        if (count > 0) {
-            val builder = AlertDialog.Builder(this)
-                .setTitle("Nöral Ses Profili (CAM++ · $count/3)")
-            if (count < 3) {
-                builder
-                    .setMessage(
-                        "Kayıtlı $count ses örneğiniz var. Farklı bir ton veya mesafede 1 örnek daha ekleyerek " +
-                            "(en fazla 3) her koşulda sıfır hata ile tanınmasını sağlayabilirsiniz."
-                    )
-                    .setPositiveButton("Profili Güçlendir (+3 sn)") { _, _ -> requestEnrollVoice(replaceExisting = false) }
-                    .setNeutralButton("Sıfırdan Kaydet") { _, _ -> requestEnrollVoice(replaceExisting = true) }
-                    .setNegativeButton("Profili Sil") { _, _ ->
-                        NeuralSpeakerVerifier.clearSavedProfile(this)
-                        updateVoiceEnrollButton()
-                        Toast.makeText(this, "Ses profili silindi.", Toast.LENGTH_SHORT).show()
+        val templates = NeuralSpeakerVerifier.getSavedTemplateCount(this)
+        val sessions = NeuralSpeakerVerifier.getSavedSessionCount(this)
+        if (templates > 0) {
+            val items = mutableListOf(
+                "Canlı Ses Testi (TR / EN dene)",
+                "İngilizce / Ek Ses Örneği Ekle (+Güçlendir)",
+                "Sıfırdan Sesimi Tanıt",
+                "Ses Profilini Sil"
+            )
+            AlertDialog.Builder(this)
+                .setTitle("Nöral Ses Profili ($sessions/3 · $templates vektör)")
+                .setItems(items.toTypedArray()) { _, which ->
+                    when (which) {
+                        0 -> requestVoiceAction("test")
+                        1 -> requestVoiceAction("enroll_add")
+                        2 -> requestVoiceAction("enroll_replace")
+                        3 -> {
+                            NeuralSpeakerVerifier.clearSavedProfile(this)
+                            updateVoiceEnrollButton()
+                            Toast.makeText(this, "Ses profili silindi.", Toast.LENGTH_SHORT).show()
+                        }
                     }
-            } else {
-                builder
-                    .setMessage("Maksimum 3/3 nöral ses örneğiniz kayıtlı. Sıfırdan kaydetmek veya profili silmek ister misiniz?")
-                    .setPositiveButton("Sıfırdan Kaydet (3 sn)") { _, _ -> requestEnrollVoice(replaceExisting = true) }
-                    .setNeutralButton("Profili Sil") { _, _ ->
-                        NeuralSpeakerVerifier.clearSavedProfile(this)
-                        updateVoiceEnrollButton()
-                        Toast.makeText(this, "Ses profili silindi.", Toast.LENGTH_SHORT).show()
-                    }
-                    .setNegativeButton("Kapat", null)
-            }
-            builder.show()
+                }
+                .setNegativeButton("Kapat", null)
+                .show()
         } else {
-            requestEnrollVoice(replaceExisting = true)
+            requestVoiceAction("enroll_replace")
         }
     }
 
-    private fun requestEnrollVoice(replaceExisting: Boolean) {
-        pendingEnrollReplace = replaceExisting
+    private fun requestVoiceAction(action: String) {
+        pendingVoiceAction = action
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             enrollPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         } else {
-            runVoiceEnrollment(replaceExisting = replaceExisting)
+            executePendingVoiceAction()
         }
     }
 
-    @SuppressLint("MissingPermission")
-    private fun runVoiceEnrollment(replaceExisting: Boolean) {
+    private fun executePendingVoiceAction() {
+        when (pendingVoiceAction) {
+            "test" -> runLiveVoiceTest()
+            "enroll_add" -> runAutoVadVoiceEnrollment(replaceExisting = false)
+            else -> runAutoVadVoiceEnrollment(replaceExisting = true)
+        }
+    }
+
+    private fun runAutoVadVoiceEnrollment(replaceExisting: Boolean) {
         if (isEnrollingVoice) return
         val wasRunning = WhisperStateBus.state.value.isRunning
         if (wasRunning) {
@@ -271,106 +272,158 @@ class MainActivity : AppCompatActivity() {
 
         isEnrollingVoice = true
         binding.layoutEnrollProgress.visibility = View.VISIBLE
-        binding.tvEnrollHint.text = if (replaceExisting) {
-            "Normal sesle 3 saniye konuşun: \"Merhaba, bu benim sesim. Kendi söylediklerimi çevirme.\""
-        } else {
-            "3 saniye daha doğal konuşun (farklı ses tonu veya hafifçe kısık/yüksek olabilir)..."
-        }
+        binding.pbEnrollProgress.isIndeterminate = false
         binding.pbEnrollProgress.progress = 0
         binding.btnEnrollVoice.isEnabled = false
-        binding.btnEnrollVoice.text = "Konuşun (3 sn)..."
+        binding.btnEnrollVoice.text = "Dinleniyor..."
+        binding.tvEnrollHint.text = if (replaceExisting) {
+            "Doğal konuşun (otomatik dolar): \"Merhaba bu benim sesim. Hello, this is my voice.\""
+        } else {
+            "Ek örnek için konuşun (ör. İngilizce veya farklı mesafeden 1-2 cümle)..."
+        }
+
+        val session = WearerVoiceEnrollmentSession(this)
+        activeEnrollSession = session
 
         lifecycleScope.launch {
-            val enrollResult = withContext(Dispatchers.IO) {
-                val sampleRate = 16000
-                val totalBytes = sampleRate * 2 * 3 // 3.0 seconds
-                val minBuf = AudioRecord.getMinBufferSize(
-                    sampleRate,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT
-                )
-                val recBuf = maxOf(minBuf * 2, 6400)
-                val recorder = AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                    sampleRate,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    recBuf
-                )
-                if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-                    recorder.release()
-                    return@withContext Pair(false, 0)
-                }
-
-                val out = ByteArrayOutputStream(totalBytes)
-                val chunk = ByteArray(3200)
-                try {
-                    recorder.startRecording()
-                    while (out.size() < totalBytes) {
-                        val read = recorder.read(chunk, 0, chunk.size)
-                        if (read > 0) {
-                            out.write(chunk, 0, read)
-                            val pct = ((out.size() * 90L) / totalBytes).toInt().coerceIn(0, 90)
-                            withContext(Dispatchers.Main) {
-                                binding.pbEnrollProgress.progress = pct
-                            }
-                        } else {
-                            break
-                        }
+            val outcome = withContext(Dispatchers.IO) {
+                session.runAutoEnrollment(
+                    useBluetoothSco = config.useBluetoothSco,
+                    replaceExisting = replaceExisting
+                ) { pct, statusText, hearingVoice ->
+                    runOnUiThread {
+                        binding.pbEnrollProgress.progress = pct
+                        binding.tvEnrollHint.text = statusText
+                        binding.pbEnrollProgress.progressTintList = android.content.res.ColorStateList.valueOf(
+                            getColor(if (hearingVoice) R.color.wg_emerald else R.color.wg_amber)
+                        )
                     }
-                } finally {
-                    try {
-                        recorder.stop()
-                        recorder.release()
-                    } catch (_: Throwable) {}
-                }
-
-                withContext(Dispatchers.Main) {
-                    binding.tvEnrollHint.text = "Nöral ses izi çıkarılıyor (WeSpeaker CAM++)..."
-                    binding.pbEnrollProgress.progress = 95
-                }
-
-                // Convert 16-bit LE PCM to FloatArray [-1, 1] and extract 512-dim CAM++ embedding
-                val pcmBytes = out.toByteArray()
-                val numSamples = pcmBytes.size / 2
-                val floatAudio = FloatArray(numSamples)
-                val bb = ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN)
-                for (i in 0 until numSamples) {
-                    floatAudio[i] = bb.short / 32768f
-                }
-
-                val verifier = NeuralSpeakerVerifier(this@MainActivity)
-                try {
-                    val ok = verifier.enrollSample(floatAudio, replaceExisting = replaceExisting)
-                    val newCount = verifier.templateCount()
-                    Pair(ok, newCount)
-                } finally {
-                    verifier.close()
                 }
             }
 
+            activeEnrollSession = null
             isEnrollingVoice = false
-            binding.pbEnrollProgress.progress = 100
             binding.layoutEnrollProgress.visibility = View.GONE
             binding.btnEnrollVoice.isEnabled = true
             updateVoiceEnrollButton()
 
-            val (ok, newCount) = enrollResult
-            if (ok) {
-                Toast.makeText(
-                    this@MainActivity,
-                    "Nöral ses iziniz kaydedildi ✓ ($newCount/3) — Artık kendi sesiniz çevrilmez.",
-                    Toast.LENGTH_LONG
-                ).show()
-                if (wasRunning && config.apiKey.isNotBlank()) {
-                    launchContinuousService()
+            if (outcome.success) {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Ses İziniz Kaydedildi ✓")
+                    .setMessage(
+                        "Toplam ${outcome.templateCount} nöral ses vektörü oluşturuldu (${outcome.speechDurationMs / 1000f} sn temiz konuşma).\n\n" +
+                            "Hemen 1 cümle Türkçe veya İngilizce söyleyip engellenip engellenmediğini test etmek ister misiniz?"
+                    )
+                    .setPositiveButton("Canlı Test Et (TR / EN)") { _, _ ->
+                        runLiveVoiceTest()
+                    }
+                    .setNegativeButton("Tamam") { _, _ ->
+                        if (wasRunning && config.apiKey.isNotBlank()) {
+                            launchContinuousService()
+                        }
+                    }
+                    .show()
+            } else if (outcome.message != "İptal edildi.") {
+                Toast.makeText(this@MainActivity, outcome.message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun runLiveVoiceTest() {
+        if (isEnrollingVoice) return
+        if (NeuralSpeakerVerifier.getSavedTemplateCount(this) == 0) {
+            Toast.makeText(this, "Önce sesinizi tanıtın.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val wasRunning = WhisperStateBus.state.value.isRunning
+        if (wasRunning) {
+            WhisperForegroundService.stop(this)
+            stopCameraPreview()
+        }
+
+        isEnrollingVoice = true
+        binding.layoutEnrollProgress.visibility = View.VISIBLE
+        binding.pbEnrollProgress.isIndeterminate = true
+        binding.btnEnrollVoice.isEnabled = false
+        binding.btnEnrollVoice.text = "Test Ediliyor..."
+        binding.tvEnrollHint.text = "Test için Türkçe veya İngilizce 1 cümle söyleyin..."
+
+        val session = WearerVoiceEnrollmentSession(this)
+        activeEnrollSession = session
+
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                session.runSingleUtteranceTest(
+                    useBluetoothSco = config.useBluetoothSco,
+                    threshold = config.voiceMatchThreshold
+                ) { statusText, hearingVoice ->
+                    runOnUiThread {
+                        binding.tvEnrollHint.text = statusText
+                        binding.pbEnrollProgress.indeterminateTintList = android.content.res.ColorStateList.valueOf(
+                            getColor(if (hearingVoice) R.color.wg_emerald else R.color.wg_amber)
+                        )
+                    }
                 }
+            }
+
+            activeEnrollSession = null
+            isEnrollingVoice = false
+            binding.pbEnrollProgress.isIndeterminate = false
+            binding.layoutEnrollProgress.visibility = View.GONE
+            binding.btnEnrollVoice.isEnabled = true
+            updateVoiceEnrollButton()
+
+            if (!result.heardSpeech) {
+                Toast.makeText(this@MainActivity, "Konuşma algılanamadı, tekrar deneyin.", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+
+            val s = result.score
+            if (s.isWearer) {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("✓ Kendi Sesiniz Tanındı!")
+                    .setMessage(
+                        "Benzerlik Skoru: %${s.similarityPct} (Eşik: %${s.effectiveThresholdPct})\n\n" +
+                            "Sonuç: BU SES ENGELLENECEK — çevrilmeyecek!"
+                    )
+                    .setPositiveButton("Tekrar Test Et") { _, _ -> runLiveVoiceTest() }
+                    .setNegativeButton("Harika") { _, _ ->
+                        if (wasRunning && config.apiKey.isNotBlank()) launchContinuousService()
+                    }
+                    .show()
             } else {
-                Toast.makeText(
-                    this@MainActivity,
-                    "Ses çok kısık kaldı. Normal sesle 3 sn konuşarak tekrar deneyin.",
-                    Toast.LENGTH_LONG
-                ).show()
+                val dlg = AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Farklı Ses / Düşük Eşleşme (%${s.similarityPct})")
+                    .setMessage(
+                        "Benzerlik Skoru: %${s.similarityPct} (Eşik: %${s.effectiveThresholdPct})\n\n" +
+                            "• Başka biri konuştuysa bu MÜKEMMEL — onun sesi çevrilecek.\n" +
+                            "• Eğer SİZ konuştuysanız (ör. İngilizce veya farklı tonda), tek dokunuşla bu örneği profilinize ekleyebilirsiniz!"
+                    )
+                    .setNegativeButton("Tekrar Test Et") { _, _ -> runLiveVoiceTest() }
+                    .setNeutralButton("Kapat", null)
+
+                val cleanSpeech = result.capturedCleanSpeech
+                if (cleanSpeech != null) {
+                    dlg.setPositiveButton("Bu Benim Sesimdi (+Ekle)") { _, _ ->
+                        lifecycleScope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                val v = NeuralSpeakerVerifier(this@MainActivity)
+                                try {
+                                    v.enrollCleanSpeech(cleanSpeech, replaceExisting = false)
+                                } finally {
+                                    v.close()
+                                }
+                            }
+                            updateVoiceEnrollButton()
+                            Toast.makeText(
+                                this@MainActivity,
+                                if (ok) "Bu ses tonunuz da profile eklendi ✓ Tekrar test edebilirsiniz!" else "Örnek çok kısaydı, normal cümle ile ekleyin.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }
+                dlg.show()
             }
         }
     }
@@ -509,6 +562,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnEnrollVoice.setOnClickListener { handleEnrollButtonClick() }
+        binding.btnCancelEnroll.setOnClickListener { activeEnrollSession?.cancel() }
         binding.btnWearerSpeaking.setOnClickListener { WhisperForegroundService.toggleWearerSpeaking(this) }
 
         binding.chipGroupMode.setOnCheckedStateChangeListener { _, checkedIds ->
@@ -571,10 +625,10 @@ class MainActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(sb: SeekBar?) {}
         })
 
-        // Neural CAM++ threshold slider: 40% .. 75% (progress 0..35)
+        // Neural CAM++ threshold slider: 28% .. 65% (progress 0..37, default 40%)
         binding.sbVoiceThreshold.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                val pct = 40 + progress
+                val pct = 28 + progress
                 binding.tvVoiceThresholdVal.text = "%$pct"
                 if (fromUser) {
                     config = config.copy(voiceMatchThreshold = pct / 100f)
@@ -808,7 +862,6 @@ class MainActivity : AppCompatActivity() {
                     binding.pbAudioLevel.progress = (st.rmsDb + 72).coerceIn(0, 72)
                     binding.tvWhisperText.text = st.latestWhisper
 
-                    // Live Distance / Queue / Sleep pills
                     val distLabel = if (st.lastDistanceTag.isNotEmpty()) "MESAFE: ${st.lastDistanceTag}" else "MESAFE: --"
                     binding.tvDistancePill.text = distLabel
                     binding.tvDistancePill.setTextColor(
@@ -871,6 +924,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        activeEnrollSession?.cancel()
         tts?.shutdown()
         cameraExecutor.shutdown()
         super.onDestroy()

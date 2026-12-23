@@ -35,7 +35,7 @@ data class WhisperConfig(
     val replyInForeign: Boolean = true,
     val translateOtherTurkishToEnglish: Boolean = true,
     val voiceIdEnabled: Boolean = true,
-    val voiceMatchThreshold: Float = 0.54f,
+    val voiceMatchThreshold: Float = 0.40f,
     val contextNote: String = "",
     val sensitivity: GateSensitivity = GateSensitivity.BALANCED,
     val proactiveAudio: Boolean = false,
@@ -66,7 +66,7 @@ object ConfigStore {
             replyInForeign = p.getBoolean("replyInForeign", true),
             translateOtherTurkishToEnglish = p.getBoolean("translateOtherTurkishToEnglish", true),
             voiceIdEnabled = p.getBoolean("voiceIdEnabled", true),
-            voiceMatchThreshold = p.getFloat("voiceMatchThreshold_v20", 0.54f).coerceIn(0.40f, 0.75f),
+            voiceMatchThreshold = p.getFloat("voiceMatchThreshold_v21", 0.40f).coerceIn(0.28f, 0.65f),
             contextNote = p.getString("contextNote", "") ?: "",
             sensitivity = GateSensitivity.fromId(p.getString("sensitivity", GateSensitivity.BALANCED.id)),
             proactiveAudio = p.getBoolean("proactiveAudio_v12", false),
@@ -92,7 +92,7 @@ object ConfigStore {
             .putBoolean("replyInForeign", c.replyInForeign)
             .putBoolean("translateOtherTurkishToEnglish", c.translateOtherTurkishToEnglish)
             .putBoolean("voiceIdEnabled", c.voiceIdEnabled)
-            .putFloat("voiceMatchThreshold_v20", c.voiceMatchThreshold)
+            .putFloat("voiceMatchThreshold_v21", c.voiceMatchThreshold)
             .putString("contextNote", c.contextNote)
             .putString("sensitivity", c.sensitivity.id)
             .putBoolean("proactiveAudio_v12", c.proactiveAudio)
