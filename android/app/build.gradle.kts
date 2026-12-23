@@ -3,6 +3,31 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Release signing: the keystore file and both passwords stay outside the repository.
+// Passwords come from the environment (WG_STORE_PASS / WG_KEY_PASS) or from a Gradle property of the
+// same name in ~/.gradle/gradle.properties. Never write them in this file.
+val releaseKeystore = file("whisperglass-release.jks")
+fun signingSecret(name: String): String? =
+    (System.getenv(name) ?: providers.gradleProperty(name).orNull)?.takeIf { it.isNotBlank() }
+val releaseStorePass = signingSecret("WG_STORE_PASS")
+val releaseKeyPass = signingSecret("WG_KEY_PASS")
+val canSignRelease = releaseKeystore.exists() && releaseStorePass != null && releaseKeyPass != null
+
+// A keystore without passwords must stop a release build. A silent fall back to the debug key would
+// produce an APK that cannot update an installed release.
+gradle.taskGraph.whenReady {
+    val buildsRelease = allTasks.any { task ->
+        task.project == project && task.name.endsWith("Release") &&
+            (task.name.startsWith("assemble") || task.name.startsWith("package") || task.name.startsWith("bundle"))
+    }
+    if (buildsRelease && releaseKeystore.exists() && !canSignRelease) {
+        throw GradleException(
+            "whisperglass-release.jks is present but WG_STORE_PASS / WG_KEY_PASS are not set. " +
+                "Set them as environment variables or in ~/.gradle/gradle.properties."
+        )
+    }
+}
+
 android {
     namespace = "com.whisperglass.app"
     compileSdk = 35
@@ -21,12 +46,11 @@ android {
 
     signingConfigs {
         create("release") {
-            val ksFile = file("whisperglass-release.jks")
-            if (ksFile.exists()) {
-                storeFile = ksFile
-                storePassword = System.getenv("WG_STORE_PASS") ?: "whisperglass2026"
+            if (canSignRelease) {
+                storeFile = releaseKeystore
+                storePassword = releaseStorePass
                 keyAlias = "whisperglass"
-                keyPassword = System.getenv("WG_KEY_PASS") ?: "whisperglass2026"
+                keyPassword = releaseKeyPass
             }
         }
     }
@@ -34,8 +58,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            val ksFile = file("whisperglass-release.jks")
-            signingConfig = if (ksFile.exists()) {
+            signingConfig = if (canSignRelease) {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")
@@ -91,4 +114,6 @@ dependencies {
 
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    testImplementation("junit:junit:4.13.2")
 }
