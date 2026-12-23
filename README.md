@@ -8,8 +8,8 @@ Built for an English-speaking wearer in Türkiye: whispers natural, concise Engl
 
 ## Direct APK Download (No GitHub Login Required)
 
-- **v2.4.3 APK (Recommended):** [WhisperGlass-v2.4.3.apk](https://github.com/rucompx/whisperglass/releases/download/v2.4.3/WhisperGlass-v2.4.3.apk)
-- **Always Latest APK:** [WhisperGlass-latest.apk](https://github.com/rucompx/whisperglass/releases/latest/download/WhisperGlass-latest.apk)
+- **v2.4.3 APK (Recommended):** [WhisperGlass-v2.4.3.apk](https://raw.githubusercontent.com/rucompx/whisperglass/v2.4.3/releases/WhisperGlass-v2.4.3.apk)
+- **Always Latest APK:** [WhisperGlass-latest.apk](https://raw.githubusercontent.com/rucompx/whisperglass/main/releases/WhisperGlass-latest.apk)
 - **All Releases & Changelog:** [GitHub Releases](https://github.com/rucompx/whisperglass/releases)
 
 ---
@@ -54,5 +54,5 @@ cd whisperglass/android
 - [`AGENTS.md`](./AGENTS.md) — AI coding agent guide, invariants, and release workflow
 - [`ARCHITECTURE.md`](./ARCHITECTURE.md) — Full `v2.4.3` neural & network architecture
 - `android/` — Native Kotlin Android Studio / Gradle project + bundled ONNX models
-- [GitHub Releases](https://github.com/rucompx/whisperglass/releases) — Signed, ready-to-install Android APKs (release assets, not in git)
+- `releases/WhisperGlass-latest.apk` — Newest signed APK. Older versions stay available on their git tags (`vX.Y.Z`)
 - `web/` — Early browser-based prototype

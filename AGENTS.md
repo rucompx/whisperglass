@@ -61,7 +61,7 @@ whisperglass/
 └── web/                        # Early browser prototype (reference only)
 ```
 
-Signed APKs are **GitHub Release assets** (`WhisperGlass-vX.Y.Z.apk` + `WhisperGlass-latest.apk` on every release tag). They are NOT in git.
+`releases/WhisperGlass-latest.apk` is the ONLY APK in git. Its raw URL is the public download link and must keep working: `https://raw.githubusercontent.com/rucompx/whisperglass/main/releases/WhisperGlass-latest.apk`. Versions up to v2.4.3 stay downloadable from their tags.
 
 ---
 
@@ -126,15 +126,16 @@ Output APKs:
 ## 5. Security & Release Rules
 
 - **NEVER commit `*.jks`, `*.keystore`, `local.properties`, keystore passwords, or any Gemini API keys** to this public repository. Do not add a password fallback to `build.gradle.kts`.
-- **NEVER commit `*.apk` files.** Each APK adds ~48 MB to the git history forever.
+- **NEVER commit any `*.apk` except `releases/WhisperGlass-latest.apk`**, and that one only for a real release: each new copy adds ~48 MB to the git history forever. It must be signed with the release key, or installed apps cannot update.
 - When bumping a release:
   1. Increment `versionCode` and update `versionName` in `android/app/build.gradle.kts`.
   2. Update `showWhatsNewDialog()` in `android/app/src/main/java/com/whisperglass/app/ui/MainActivity.kt` (keep 100% English).
   3. Update `README.md` with the new version link.
   4. Verify signature (`apksigner verify`) and badging (`aapt2 dump badging`).
-  5. Commit and push to `main`. Then create the GitHub Release with the signed APK attached under both names (the fixed `-latest` name keeps the README "Always Latest" link working):
+  5. Overwrite the latest APK, commit, push to `main`, then create the GitHub Release with the versioned APK attached:
      ```bash
-     cp android/app/build/outputs/apk/release/app-release.apk WhisperGlass-vX.Y.Z.apk
-     cp WhisperGlass-vX.Y.Z.apk WhisperGlass-latest.apk
-     gh release create vX.Y.Z WhisperGlass-vX.Y.Z.apk WhisperGlass-latest.apk --title "WhisperGlass vX.Y.Z — ..." --notes "..."
+     cp android/app/build/outputs/apk/release/app-release.apk releases/WhisperGlass-latest.apk
+     git add releases/WhisperGlass-latest.apk && git commit -m "Release vX.Y.Z" && git push
+     cp releases/WhisperGlass-latest.apk WhisperGlass-vX.Y.Z.apk
+     gh release create vX.Y.Z WhisperGlass-vX.Y.Z.apk --title "WhisperGlass vX.Y.Z — ..." --notes "..."
      ```
