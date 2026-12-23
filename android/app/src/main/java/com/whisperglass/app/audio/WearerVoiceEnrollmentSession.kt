@@ -73,7 +73,7 @@ class WearerVoiceEnrollmentSession(private val context: Context) {
         try {
             val pair = openMatchedAudioRecord(useBluetoothSco)
             if (pair == null) {
-                return EnrollmentOutcome(false, 0, 0, 0, "Mikrofon başlatılamadı.")
+                return EnrollmentOutcome(false, 0, 0, 0, "Could not start microphone.")
             }
             recorder = pair.first
             agc = pair.second
@@ -86,7 +86,7 @@ class WearerVoiceEnrollmentSession(private val context: Context) {
             var trailingSilenceFrames = 0
             val startedAt = SystemClock.elapsedRealtime()
 
-            onProgress(0, "Konuşmaya başlayın (TR + isterseniz 1 kısa İngilizce cümle)...", false)
+            onProgress(0, "Start speaking naturally (e.g. \"Hello, this is my voice. Do not translate me.\")...", false)
             recorder.startRecording()
 
             while (!cancelled.get() && collected.size < TARGET_ENROLL_SPEECH_FRAMES) {
@@ -122,10 +122,9 @@ class WearerVoiceEnrollmentSession(private val context: Context) {
                     trailingSilenceFrames = 0
                     val pct = ((collected.size * 92) / TARGET_ENROLL_SPEECH_FRAMES).coerceIn(2, 92)
                     val sec = String.format("%.1f", (collected.size * 32) / 1000f)
-                    onProgress(pct, "Sesiniz alınıyor (${sec} sn) — doğal konuşmaya devam edin...", true)
+                    onProgress(pct, "Capturing your voice (${sec}s) — keep speaking naturally...", true)
                 } else if (collected.isNotEmpty()) {
                     trailingSilenceFrames++
-                    // If user already spoke >= 2.2s and then paused cleanly for 1.5s, finish automatically!
                     if (collected.size >= 70 && trailingSilenceFrames >= 47) {
                         break
                     }
@@ -133,7 +132,7 @@ class WearerVoiceEnrollmentSession(private val context: Context) {
             }
 
             if (cancelled.get()) {
-                return EnrollmentOutcome(false, verifier.enrolledSessions(), verifier.templateCount(), 0, "İptal edildi.")
+                return EnrollmentOutcome(false, verifier.enrolledSessions(), verifier.templateCount(), 0, "Cancelled.")
             }
 
             if (collected.size < MIN_ENROLL_SPEECH_FRAMES) {
@@ -142,11 +141,11 @@ class WearerVoiceEnrollmentSession(private val context: Context) {
                     verifier.enrolledSessions(),
                     verifier.templateCount(),
                     collected.size * 32,
-                    "Yeterli konuşma algılanamadı. Normal sesle 3-4 saniye konuşarak tekrar deneyin."
+                    "Not enough speech detected. Please speak normally for 3–4 seconds and try again."
                 )
             }
 
-            onProgress(96, "Nöral ses izi oluşturuluyor (WeSpeaker CAM++)...", false)
+            onProgress(96, "Extracting neural voice print (WeSpeaker CAM++)...", false)
             val cleanAudio = concat(collected)
             val ok = verifier.enrollCleanSpeech(cleanAudio, replaceExisting = replaceExisting)
             return if (ok) {
@@ -155,10 +154,10 @@ class WearerVoiceEnrollmentSession(private val context: Context) {
                     sessionCount = verifier.enrolledSessions(),
                     templateCount = verifier.templateCount(),
                     speechDurationMs = collected.size * 32,
-                    message = "Ses iziniz kaydedildi ✓"
+                    message = "Voice profile saved ✓"
                 )
             } else {
-                EnrollmentOutcome(false, verifier.enrolledSessions(), verifier.templateCount(), 0, "Ses izi çıkarılamadı.")
+                EnrollmentOutcome(false, verifier.enrolledSessions(), verifier.templateCount(), 0, "Could not build voice profile.")
             }
         } finally {
             try { agc?.release() } catch (_: Throwable) {}
@@ -172,7 +171,7 @@ class WearerVoiceEnrollmentSession(private val context: Context) {
     }
 
     /**
-     * Instant Live Verification Test: listens for ONE sentence (TR or EN), runs the exact same
+     * Instant Live Verification Test: listens for ONE sentence (EN or TR), runs the exact same
      * Silero VAD + CAM++ verifier used in live mode, and returns the exact score + verdict!
      */
     @SuppressLint("MissingPermission")
@@ -201,7 +200,7 @@ class WearerVoiceEnrollmentSession(private val context: Context) {
             var silenceRun = 0
             val startedAt = SystemClock.elapsedRealtime()
 
-            onStatus("Test için Türkçe veya İngilizce 1 cümle söyleyin...", false)
+            onStatus("Say one sentence in English or Turkish to test...", false)
             recorder.startRecording()
 
             while (!cancelled.get() && collected.size < 95) {
@@ -235,7 +234,7 @@ class WearerVoiceEnrollmentSession(private val context: Context) {
                     inSpeech = true
                     silenceRun = 0
                     collected.add(filtered)
-                    onStatus("Dinleniyor...", true)
+                    onStatus("Listening...", true)
                 } else if (inSpeech) {
                     silenceRun++
                     if (silenceRun >= 16 && collected.size >= 14) break
@@ -246,7 +245,7 @@ class WearerVoiceEnrollmentSession(private val context: Context) {
                 return LiveVoiceTestOutcome(false, NeuralVoiceScore(false, 0f, 0, (threshold * 100).toInt()), null)
             }
 
-            onStatus("Nöral karşılaştırma yapılıyor...", false)
+            onStatus("Running neural voice check...", false)
             val cleanAudio = concat(collected)
             val score = verifier.verifyCleanSpeech(cleanAudio, baseThreshold = threshold, stickyTurnBoost = false)
             return LiveVoiceTestOutcome(true, score, cleanAudio)

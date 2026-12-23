@@ -81,12 +81,12 @@ class GeminiLiveClient(
      * Triggered by ConnectivityManager.NetworkCallback when device transitions Wi-Fi <-> 4G/5G
      * (especially critical when phone is locked in sleep mode).
      */
-    fun forceReconnect(reason: String = "Ağ değişti") {
+    fun forceReconnect(reason: String = "Network changed") {
         if (!active.get()) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastForceReconnectAt < 1800L) return
         lastForceReconnectAt = now
-        onLog("$reason — kesintisiz yeniden bağlanılıyor...")
+        onLog("$reason — reconnecting seamlessly...")
         reconnectAttempt = 0
         mainHandler.removeCallbacks(reconnectRunnable)
         mainHandler.postDelayed(reconnectRunnable, 350L)
@@ -95,7 +95,7 @@ class GeminiLiveClient(
     private fun openSocket() {
         val cfg = config ?: return
         if (cfg.apiKey.isBlank()) {
-            onState("error", "Gemini API anahtarı boş.")
+            onState("error", "Gemini API key is missing.")
             return
         }
 
@@ -108,13 +108,13 @@ class GeminiLiveClient(
             "google.ai.generativelanguage.${cfg.apiVersion}.GenerativeService.BidiGenerateContent" +
             "?key=$encodedKey"
 
-        onState("connecting", "${cfg.model} bağlanıyor...")
-        onLog("WebSocket açılıyor (${cfg.model} · manuel-turn=$useManualVad)")
+        onState("connecting", "Connecting to ${cfg.model}...")
+        onLog("Opening WebSocket (${cfg.model} · manualTurn=$useManualVad)")
 
         val request = Request.Builder().url(url).build()
         ws = httpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                onLog("Bağlantı açık, kurulum gönderiliyor...")
+                onLog("Socket open, sending session setup...")
                 sendSetup(webSocket, cfg)
             }
 
@@ -133,27 +133,26 @@ class GeminiLiveClient(
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 val wasReady = isSetupComplete
                 isSetupComplete = false
-                onTurnComplete() // Unblock any waiting queue consumer immediately
-                onLog("Bağlantı kapandı ($code): ${reason.ifBlank { "kapandı" }}")
+                onTurnComplete()
+                onLog("Socket closed ($code): ${reason.ifBlank { "closed" }}")
 
                 if (!active.get()) {
-                    onState("idle", "Durduruldu")
+                    onState("idle", "Stopped")
                     return
                 }
 
-                // Graceful 1007 fallback if a model rejects manual VAD or languageCode
                 if (!wasReady && code == 1007 && (useManualVad || !useMinimalSetup || useProactiveCurrent)) {
                     useManualVad = false
                     useProactiveCurrent = false
                     useMinimalSetup = true
-                    onLog("Uyumlu otomatik-VAD kurulumuna geçiliyor...")
+                    onLog("Switching to compatible auto-VAD setup...")
                     scheduleReconnect(250L)
                     return
                 }
 
                 if (!wasReady && (code == 1008 || reason.contains("API key", ignoreCase = true))) {
                     active.set(false)
-                    onState("error", "API anahtarı veya model erişim hatası ($code): $reason")
+                    onState("error", "API key or model access error ($code): $reason")
                     return
                 }
 
@@ -162,11 +161,11 @@ class GeminiLiveClient(
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 isSetupComplete = false
-                onTurnComplete() // Unblock any waiting queue consumer immediately
-                val errDetail = t.message ?: response?.message ?: "Ağ hatası"
-                onLog("WebSocket hata: $errDetail")
+                onTurnComplete()
+                val errDetail = t.message ?: response?.message ?: "Network error"
+                onLog("WebSocket error: $errDetail")
                 if (!active.get()) {
-                    onState("idle", "Durduruldu")
+                    onState("idle", "Stopped")
                     return
                 }
                 scheduleReconnect()
@@ -183,7 +182,7 @@ class GeminiLiveClient(
             3 -> 2500L
             else -> 4500L
         }
-        onState("connecting", "Yeniden bağlanıyor (#$reconnectAttempt)...")
+        onState("connecting", "Reconnecting (#$reconnectAttempt)...")
         mainHandler.removeCallbacks(reconnectRunnable)
         mainHandler.postDelayed(reconnectRunnable, delay)
     }
@@ -251,8 +250,8 @@ class GeminiLiveClient(
             isSetupComplete = true
             reconnectAttempt = 0
             val cfg = config
-            onState("connected", "Canlı · Uyku Korumalı")
-            onLog("Oturum hazır (${cfg?.model}, kuyruk-modu=${if (useManualVad) "manuel" else "oto"})")
+            onState("connected", "Live · Sleep Guard On")
+            onLog("Session ready (${cfg?.model}, queueMode=${if (useManualVad) "manual" else "auto"})")
             return
         }
 
@@ -262,7 +261,7 @@ class GeminiLiveClient(
         }
 
         if (msg.has("goAway")) {
-            onLog("Sunucu oturum yenileme bildirimi (GoAway) — kesintisiz devrediliyor...")
+            onLog("Server session rollover (GoAway) — resuming seamlessly...")
             ws?.close(1000, "goAway-resumption")
             return
         }
@@ -391,6 +390,6 @@ class GeminiLiveClient(
         try { ws?.close(1000, "user-stop") } catch (_: Throwable) {}
         ws = null
         onTurnComplete()
-        onState("idle", "Durduruldu")
+        onState("idle", "Stopped")
     }
 }

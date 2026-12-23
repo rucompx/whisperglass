@@ -3,9 +3,9 @@ package com.whisperglass.app.config
 import android.content.Context
 
 enum class WhisperMode(val id: String, val label: String, val shortLabel: String) {
-    TR_TO_EN("tr_to_en", "TR → EN Fısıltı", "TR → EN"),
-    BILINGUAL("bilingual", "Çift Yönlü (TR ↔ EN)", "TR ↔ EN"),
-    STRICT_GATE("strict_gate", "Sadece Bana Sorulursa", "SIKI FİLTRE");
+    TR_TO_EN("tr_to_en", "TR → EN Whisper", "TR → EN"),
+    BILINGUAL("bilingual", "Two-Way (TR ↔ EN)", "TR ↔ EN"),
+    STRICT_GATE("strict_gate", "Only When Addressed", "STRICT");
 
     companion object {
         fun fromId(id: String?): WhisperMode = entries.firstOrNull { it.id == id } ?: TR_TO_EN
@@ -13,9 +13,9 @@ enum class WhisperMode(val id: String, val label: String, val shortLabel: String
 }
 
 enum class GateSensitivity(val id: String, val label: String) {
-    STRICT("strict", "Sıkı (Sadece Kesin Hitap)"),
-    BALANCED("balanced", "Dengeli (Önerilen)"),
-    OPEN("open", "Hassas (Yakın Konuşmaları Kaçırma)");
+    STRICT("strict", "Strict (Direct Address Only)"),
+    BALANCED("balanced", "Balanced (Recommended)"),
+    OPEN("open", "Sensitive (Catch Nearby Speech)");
 
     companion object {
         fun fromId(id: String?): GateSensitivity = entries.firstOrNull { it.id == id } ?: BALANCED
@@ -28,10 +28,10 @@ data class WhisperConfig(
     val apiVersion: String = "v1beta",
     val voiceName: String = "Kore",
     val mode: WhisperMode = WhisperMode.TR_TO_EN,
-    val wearerName: String = "Kullanıcı",
+    val wearerName: String = "Wearer",
     val wearerAliases: String = "",
-    val nativeLang: String = "Türkçe",
-    val foreignLang: String = "İngilizce",
+    val nativeLang: String = "English",
+    val foreignLang: String = "Turkish",
     val replyInForeign: Boolean = true,
     val translateOtherTurkishToEnglish: Boolean = true,
     val voiceIdEnabled: Boolean = true,
@@ -48,6 +48,19 @@ data class WhisperConfig(
 
 object ConfigStore {
     private const val PREFS = "whisperglass_prefs"
+    private const val KEY_LAST_SEEN_VERSION_CODE = "lastSeenVersionCode"
+
+    fun getLastSeenVersionCode(context: Context): Int {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getInt(KEY_LAST_SEEN_VERSION_CODE, 0)
+    }
+
+    fun setLastSeenVersionCode(context: Context, versionCode: Int) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_LAST_SEEN_VERSION_CODE, versionCode)
+            .apply()
+    }
 
     fun load(context: Context): WhisperConfig {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -59,10 +72,10 @@ object ConfigStore {
             apiVersion = p.getString("apiVersion", "v1beta") ?: "v1beta",
             voiceName = p.getString("voiceName", "Kore") ?: "Kore",
             mode = mode,
-            wearerName = p.getString("wearerName", "Kullanıcı") ?: "Kullanıcı",
+            wearerName = p.getString("wearerName", "Wearer") ?: "Wearer",
             wearerAliases = p.getString("wearerAliases", "") ?: "",
-            nativeLang = p.getString("nativeLang", "Türkçe") ?: "Türkçe",
-            foreignLang = p.getString("foreignLang", "İngilizce") ?: "İngilizce",
+            nativeLang = p.getString("nativeLang", "English") ?: "English",
+            foreignLang = p.getString("foreignLang", "Turkish") ?: "Turkish",
             replyInForeign = p.getBoolean("replyInForeign", true),
             translateOtherTurkishToEnglish = p.getBoolean("translateOtherTurkishToEnglish", true),
             voiceIdEnabled = p.getBoolean("voiceIdEnabled", true),

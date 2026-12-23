@@ -27,9 +27,13 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.whisperglass.app.BuildConfig
 import com.whisperglass.app.R
 import com.whisperglass.app.audio.NeuralSpeakerVerifier
 import com.whisperglass.app.audio.WearerVoiceEnrollmentSession
@@ -79,7 +83,7 @@ class MainActivity : AppCompatActivity() {
         if (micGranted) {
             launchContinuousService()
         } else {
-            Toast.makeText(this, "Canlı çeviri için mikrofon izni gereklidir.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Microphone permission is required for live translation.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -89,7 +93,7 @@ class MainActivity : AppCompatActivity() {
         if (granted) {
             executePendingVoiceAction()
         } else {
-            Toast.makeText(this, "Sesinizi tanıtmak için mikrofon izni gereklidir.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Microphone permission is required to enroll your voice.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -98,12 +102,75 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        applySystemBarInsets()
         config = ConfigStore.load(this)
         initTts()
         setupSpinners()
         populateUiFromConfig()
         bindControls()
         observeServiceState()
+        showWhatsNewIfUpdated()
+    }
+
+    /**
+     * Ensures the dedicated Top App Bar sits cleanly below the Android status bar / notification HUD
+     * and camera cutout (including Android 15 edge-to-edge enforcement), while bottom scrolling clears
+     * the navigation bar.
+     */
+    private fun applySystemBarInsets() {
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+        val extraBottomPx = (14 * resources.displayMetrics.density).toInt()
+        ViewCompat.setOnApplyWindowInsetsListener(binding.rootContainer) { _, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            binding.appBarContainer.setPadding(
+                bars.left,
+                bars.top,
+                bars.right,
+                0
+            )
+            binding.mainScrollView.setPadding(
+                bars.left,
+                0,
+                bars.right,
+                bars.bottom + extraBottomPx
+            )
+            insets
+        }
+        ViewCompat.requestApplyInsets(binding.rootContainer)
+    }
+
+    /**
+     * Displays a one-time "What's New" dialog on the very first launch after an app update.
+     */
+    private fun showWhatsNewIfUpdated() {
+        val currentVersion = BuildConfig.VERSION_CODE
+        val lastSeen = ConfigStore.getLastSeenVersionCode(this)
+        if (currentVersion <= lastSeen) return
+
+        ConfigStore.setLastSeenVersionCode(this, currentVersion)
+
+        val message = """
+            • Full English Interface — Designed cleanly for English-speaking smart-glasses wearers.
+
+            • New Top App Bar — Sits cleanly below your phone's status bar and notification icons (Android 15 ready).
+
+            • 100% English & Echo Mute Gate — In TR → EN mode, English speech and echoes are automatically silenced before reaching your ear.
+
+            • "That Was Me — Mute & Learn Voice" — One tap during live mode instantly silences and teaches your voice (even when trying Turkish words) without stopping translation.
+
+            • Sleep Mode Guard — Keeps listening & queuing near/far Turkish speech even with your screen locked.
+        """.trimIndent()
+
+        AlertDialog.Builder(this)
+            .setTitle("What's New in WhisperGlass v${BuildConfig.VERSION_NAME}")
+            .setMessage(message)
+            .setPositiveButton("Got It", null)
+            .show()
     }
 
     override fun onResume() {
@@ -143,11 +210,11 @@ class MainActivity : AppCompatActivity() {
             WhisperMode.BILINGUAL -> binding.chipModeBilingual.isChecked = true
             WhisperMode.STRICT_GATE -> binding.chipModeStrict.isChecked = true
         }
-        binding.tvHudMode.text = "${config.mode.shortLabel} FISILTI"
+        binding.tvHudMode.text = "${config.mode.shortLabel} WHISPER"
 
         val volPct = (config.whisperVolume * 100).toInt().coerceIn(0, 150)
         binding.sbVolume.progress = volPct
-        binding.tvVolumeVal.text = "%$volPct"
+        binding.tvVolumeVal.text = "$volPct%"
 
         val gateProgress = (config.noiseGateDb + 64).coerceIn(0, 40)
         binding.sbNoiseGate.progress = gateProgress
@@ -156,7 +223,7 @@ class MainActivity : AppCompatActivity() {
         // Neural CAM++ threshold range: 25% .. 60% (default 35%)
         val thresholdPct = (config.voiceMatchThreshold * 100).toInt().coerceIn(25, 60)
         binding.sbVoiceThreshold.progress = thresholdPct - 25
-        binding.tvVoiceThresholdVal.text = "%$thresholdPct"
+        binding.tvVoiceThresholdVal.text = "$thresholdPct%"
 
         binding.swVoiceIdEnabled.isChecked = config.voiceIdEnabled
         binding.swBluetoothSco.isChecked = config.useBluetoothSco
@@ -176,10 +243,10 @@ class MainActivity : AppCompatActivity() {
             val masked = if (config.apiKey.length > 8) {
                 "${config.apiKey.take(6)}••••${config.apiKey.takeLast(4)}"
             } else "••••••••"
-            binding.tvSettingsApiStatus.text = "API Anahtarı Kayıtlı ✓ ($masked)"
+            binding.tvSettingsApiStatus.text = "API Key Saved ✓ ($masked)"
             binding.tvSettingsApiStatus.setTextColor(getColor(R.color.wg_emerald))
         } else {
-            binding.tvSettingsApiStatus.text = "API Anahtarı: Girilmemiş"
+            binding.tvSettingsApiStatus.text = "API Key: Not Set"
             binding.tvSettingsApiStatus.setTextColor(getColor(R.color.wg_amber))
         }
     }
@@ -187,11 +254,11 @@ class MainActivity : AppCompatActivity() {
     private fun updateBatteryOptButton() {
         val pm = getSystemService(POWER_SERVICE) as PowerManager
         if (pm.isIgnoringBatteryOptimizations(packageName)) {
-            binding.btnBatteryOpt.text = "Pil Optimizasyonu Kapalı ✓ (Uyku Modu Hazır)"
+            binding.btnBatteryOpt.text = "Battery Optimization Disabled ✓ (Sleep Ready)"
             binding.btnBatteryOpt.setTextColor(getColor(R.color.wg_emerald))
             binding.btnBatteryOpt.strokeColor = android.content.res.ColorStateList.valueOf(getColor(R.color.wg_emerald))
         } else {
-            binding.btnBatteryOpt.text = "Pil Optimizasyonunu Kapat (Uyku Modu İçin Önerilir)"
+            binding.btnBatteryOpt.text = "Disable Battery Optimization (Recommended)"
             binding.btnBatteryOpt.setTextColor(getColor(R.color.wg_amber))
             binding.btnBatteryOpt.strokeColor = android.content.res.ColorStateList.valueOf(getColor(R.color.wg_amber))
         }
@@ -203,11 +270,11 @@ class MainActivity : AppCompatActivity() {
         WhisperStateBus.update { it.copy(enrolledTemplates = templates) }
         if (templates > 0) {
             val check = if (sessions >= 2) "✓✓" else "✓"
-            binding.btnEnrollVoice.text = "Ses İzi $check ($sessions/3)"
+            binding.btnEnrollVoice.text = "Voice ID $check ($sessions/3)"
             binding.btnEnrollVoice.setTextColor(getColor(R.color.wg_emerald))
             binding.btnEnrollVoice.strokeColor = android.content.res.ColorStateList.valueOf(getColor(R.color.wg_emerald))
         } else {
-            binding.btnEnrollVoice.text = "Sesimi Tanıt"
+            binding.btnEnrollVoice.text = "Enroll My Voice"
             binding.btnEnrollVoice.setTextColor(getColor(R.color.wg_amber))
             binding.btnEnrollVoice.strokeColor = android.content.res.ColorStateList.valueOf(getColor(R.color.wg_amber))
         }
@@ -218,15 +285,15 @@ class MainActivity : AppCompatActivity() {
         val templates = NeuralSpeakerVerifier.getSavedTemplateCount(this)
         val sessions = NeuralSpeakerVerifier.getSavedSessionCount(this)
         if (templates > 0) {
-            val items = mutableListOf(
-                "Canlı Ses Testi (TR / EN dene)",
-                "İngilizce / Ek Ses Örneği Ekle (+Güçlendir)",
-                "Sıfırdan Sesimi Tanıt",
-                "Ses Profilini Sil"
+            val items = arrayOf(
+                "Live Voice Test (English / Turkish)",
+                "Add Another Sample (Strengthen Profile)",
+                "Re-Enroll From Scratch",
+                "Delete Voice Profile"
             )
             AlertDialog.Builder(this)
-                .setTitle("Nöral Ses Profili ($sessions/3 · $templates vektör)")
-                .setItems(items.toTypedArray()) { _, which ->
+                .setTitle("Neural Voice Profile ($sessions/3 · $templates vectors)")
+                .setItems(items) { _, which ->
                     when (which) {
                         0 -> requestVoiceAction("test")
                         1 -> requestVoiceAction("enroll_add")
@@ -234,11 +301,11 @@ class MainActivity : AppCompatActivity() {
                         3 -> {
                             NeuralSpeakerVerifier.clearSavedProfile(this)
                             updateVoiceEnrollButton()
-                            Toast.makeText(this, "Ses profili silindi.", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(this, "Voice profile deleted.", Toast.LENGTH_SHORT).show()
                         }
                     }
                 }
-                .setNegativeButton("Kapat", null)
+                .setNegativeButton("Close", null)
                 .show()
         } else {
             requestVoiceAction("enroll_replace")
@@ -275,11 +342,11 @@ class MainActivity : AppCompatActivity() {
         binding.pbEnrollProgress.isIndeterminate = false
         binding.pbEnrollProgress.progress = 0
         binding.btnEnrollVoice.isEnabled = false
-        binding.btnEnrollVoice.text = "Dinleniyor..."
+        binding.btnEnrollVoice.text = "Listening..."
         binding.tvEnrollHint.text = if (replaceExisting) {
-            "Gözlüğü takan kişi konuşsun (Wearer speaks): \"Hello, this is my voice. Do not translate me. Merhaba, teşekkürler.\""
+            "Wearer speaks naturally: \"Hello, this is my voice. Please do not translate me. Merhaba, teşekkürler.\""
         } else {
-            "Gözlüğü takan kişi ek örnek konuşsun (İngilizce veya Türkçe denemesi)..."
+            "Speak 1–2 natural sentences (English or any Turkish words you use)..."
         }
 
         val session = WearerVoiceEnrollmentSession(this)
@@ -309,21 +376,21 @@ class MainActivity : AppCompatActivity() {
 
             if (outcome.success) {
                 AlertDialog.Builder(this@MainActivity)
-                    .setTitle("Ses İziniz Kaydedildi ✓")
+                    .setTitle("Voice Profile Saved ✓")
                     .setMessage(
-                        "Toplam ${outcome.templateCount} nöral ses vektörü oluşturuldu (${outcome.speechDurationMs / 1000f} sn temiz konuşma).\n\n" +
-                            "Hemen 1 cümle Türkçe veya İngilizce söyleyip engellenip engellenmediğini test etmek ister misiniz?"
+                        "Saved ${outcome.templateCount} neural voice vectors (${outcome.speechDurationMs / 1000f}s clean speech).\n\n" +
+                            "Want to run a quick 1-sentence live check right now?"
                     )
-                    .setPositiveButton("Canlı Test Et (TR / EN)") { _, _ ->
+                    .setPositiveButton("Run Live Test") { _, _ ->
                         runLiveVoiceTest()
                     }
-                    .setNegativeButton("Tamam") { _, _ ->
+                    .setNegativeButton("Done") { _, _ ->
                         if (wasRunning && config.apiKey.isNotBlank()) {
                             launchContinuousService()
                         }
                     }
                     .show()
-            } else if (outcome.message != "İptal edildi.") {
+            } else if (outcome.message != "Cancelled.") {
                 Toast.makeText(this@MainActivity, outcome.message, Toast.LENGTH_LONG).show()
             }
         }
@@ -332,7 +399,7 @@ class MainActivity : AppCompatActivity() {
     private fun runLiveVoiceTest() {
         if (isEnrollingVoice) return
         if (NeuralSpeakerVerifier.getSavedTemplateCount(this) == 0) {
-            Toast.makeText(this, "Önce sesinizi tanıtın.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Please enroll your voice first.", Toast.LENGTH_SHORT).show()
             return
         }
         val wasRunning = WhisperStateBus.state.value.isRunning
@@ -345,8 +412,8 @@ class MainActivity : AppCompatActivity() {
         binding.layoutEnrollProgress.visibility = View.VISIBLE
         binding.pbEnrollProgress.isIndeterminate = true
         binding.btnEnrollVoice.isEnabled = false
-        binding.btnEnrollVoice.text = "Test Ediliyor..."
-        binding.tvEnrollHint.text = "Test için Türkçe veya İngilizce 1 cümle söyleyin..."
+        binding.btnEnrollVoice.text = "Testing..."
+        binding.tvEnrollHint.text = "Say one sentence in English or Turkish to test..."
 
         val session = WearerVoiceEnrollmentSession(this)
         activeEnrollSession = session
@@ -374,37 +441,37 @@ class MainActivity : AppCompatActivity() {
             updateVoiceEnrollButton()
 
             if (!result.heardSpeech) {
-                Toast.makeText(this@MainActivity, "Konuşma algılanamadı, tekrar deneyin.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "No speech detected. Please try again.", Toast.LENGTH_SHORT).show()
                 return@launch
             }
 
             val s = result.score
             if (s.isWearer) {
                 AlertDialog.Builder(this@MainActivity)
-                    .setTitle("✓ Kendi Sesiniz Tanındı!")
+                    .setTitle("✓ Your Voice Recognized!")
                     .setMessage(
-                        "Benzerlik Skoru: %${s.similarityPct} (Eşik: %${s.effectiveThresholdPct})\n\n" +
-                            "Sonuç: BU SES ENGELLENECEK — çevrilmeyecek!"
+                        "Match Score: ${s.similarityPct}% (Threshold: ${s.effectiveThresholdPct}%)\n\n" +
+                            "Result: BLOCKED — Your speech will stay muted."
                     )
-                    .setPositiveButton("Tekrar Test Et") { _, _ -> runLiveVoiceTest() }
-                    .setNegativeButton("Harika") { _, _ ->
+                    .setPositiveButton("Test Again") { _, _ -> runLiveVoiceTest() }
+                    .setNegativeButton("Awesome") { _, _ ->
                         if (wasRunning && config.apiKey.isNotBlank()) launchContinuousService()
                     }
                     .show()
             } else {
                 val dlg = AlertDialog.Builder(this@MainActivity)
-                    .setTitle("Farklı Ses / Düşük Eşleşme (%${s.similarityPct})")
+                    .setTitle("Other Speaker / Low Match (${s.similarityPct}%)")
                     .setMessage(
-                        "Benzerlik Skoru: %${s.similarityPct} (Eşik: %${s.effectiveThresholdPct})\n\n" +
-                            "• Başka biri konuştuysa bu MÜKEMMEL — onun sesi çevrilecek.\n" +
-                            "• Eğer SİZ konuştuysanız (ör. İngilizce veya farklı tonda), tek dokunuşla bu örneği profilinize ekleyebilirsiniz!"
+                        "Match Score: ${s.similarityPct}% (Threshold: ${s.effectiveThresholdPct}%)\n\n" +
+                            "• If someone else spoke, this is PERFECT — their speech will be translated.\n" +
+                            "• If THAT WAS YOU (e.g. different tone or Turkish words), tap below to add it to your profile!"
                     )
-                    .setNegativeButton("Tekrar Test Et") { _, _ -> runLiveVoiceTest() }
-                    .setNeutralButton("Kapat", null)
+                    .setNegativeButton("Test Again") { _, _ -> runLiveVoiceTest() }
+                    .setNeutralButton("Close", null)
 
                 val cleanSpeech = result.capturedCleanSpeech
                 if (cleanSpeech != null) {
-                    dlg.setPositiveButton("Bu Benim Sesimdi (+Ekle)") { _, _ ->
+                    dlg.setPositiveButton("That Was Me (+Add)") { _, _ ->
                         lifecycleScope.launch {
                             val ok = withContext(Dispatchers.IO) {
                                 val v = NeuralSpeakerVerifier(this@MainActivity)
@@ -417,7 +484,7 @@ class MainActivity : AppCompatActivity() {
                             updateVoiceEnrollButton()
                             Toast.makeText(
                                 this@MainActivity,
-                                if (ok) "Bu ses tonunuz da profile eklendi ✓ Tekrar test edebilirsiniz!" else "Örnek çok kısaydı, normal cümle ile ekleyin.",
+                                if (ok) "Added to your voice profile ✓" else "Clip was too short — try a full sentence.",
                                 Toast.LENGTH_LONG
                             ).show()
                         }
@@ -436,7 +503,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val info = android.widget.TextView(this).apply {
-            text = "1) Aşağıdan Google AI Studio'yu açıp ücretsiz API anahtarı oluşturun.\n2) Kopyalayıp buraya yapıştırın (telefonda kalıcı saklanır)."
+            text = "1) Open Google AI Studio below to get a free Gemini API key.\n2) Paste it here (stored securely on your phone)."
             setTextColor(getColor(R.color.wg_text_secondary))
             textSize = 12.5f
         }
@@ -476,7 +543,7 @@ class MainActivity : AppCompatActivity() {
             null,
             com.google.android.material.R.attr.materialButtonOutlinedStyle
         ).apply {
-            text = "Panodan Yapıştır"
+            text = "Paste Clipboard"
             textSize = 12f
             layoutParams = android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 .apply { marginEnd = (6 * resources.displayMetrics.density).toInt() }
@@ -487,7 +554,7 @@ class MainActivity : AppCompatActivity() {
                     input.setText(clip)
                     input.setSelection(clip.length)
                 } else {
-                    Toast.makeText(this@MainActivity, "Pano boş.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, "Clipboard is empty.", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -498,14 +565,14 @@ class MainActivity : AppCompatActivity() {
             null,
             com.google.android.material.R.attr.materialButtonOutlinedStyle
         ).apply {
-            text = "Anahtar Al"
+            text = "Get Free Key"
             textSize = 12f
             layoutParams = android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener {
                 try {
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey")))
                 } catch (_: Throwable) {
-                    Toast.makeText(this@MainActivity, "aistudio.google.com/apikey adresini açın.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@MainActivity, "Open aistudio.google.com/apikey in your browser.", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -513,23 +580,23 @@ class MainActivity : AppCompatActivity() {
         container.addView(actionRow)
 
         AlertDialog.Builder(this)
-            .setTitle("Gemini API Anahtarı")
+            .setTitle("Gemini API Key")
             .setView(container)
-            .setPositiveButton(if (startAfterSave) "Kaydet ve Başlat" else "Kaydet") { _, _ ->
+            .setPositiveButton(if (startAfterSave) "Save & Start" else "Save") { _, _ ->
                 val entered = input.text?.toString()?.trim() ?: ""
                 if (entered.isBlank()) {
-                    Toast.makeText(this, "API anahtarı boş bırakıldı.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "API key cannot be empty.", Toast.LENGTH_SHORT).show()
                     return@setPositiveButton
                 }
                 config = config.copy(apiKey = entered)
                 saveConfig()
                 updateApiKeyUi()
-                Toast.makeText(this, "API anahtarı kaydedildi ✓", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "API key saved ✓", Toast.LENGTH_SHORT).show()
                 if (startAfterSave) {
                     requestPermissionsAndStart()
                 }
             }
-            .setNegativeButton("İptal", null)
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
@@ -545,7 +612,12 @@ class MainActivity : AppCompatActivity() {
         binding.btnToggleSettings.setOnClickListener {
             settingsVisible = !settingsVisible
             binding.panelSettings.visibility = if (settingsVisible) View.VISIBLE else View.GONE
-            binding.btnToggleSettings.text = if (settingsVisible) "Kapat" else "Ayarlar"
+            binding.btnToggleSettings.text = if (settingsVisible) "Close" else "Settings"
+            if (settingsVisible) {
+                binding.mainScrollView.post {
+                    binding.mainScrollView.smoothScrollTo(0, binding.panelSettings.top)
+                }
+            }
         }
 
         binding.btnOpenApiKeyDialog.setOnClickListener { showApiKeyDialog(startAfterSave = true) }
@@ -577,11 +649,11 @@ class MainActivity : AppCompatActivity() {
             }
             if (config.mode == mode) return@setOnCheckedStateChangeListener
             config = config.copy(mode = mode)
-            binding.tvHudMode.text = "${mode.shortLabel} FISILTI"
+            binding.tvHudMode.text = "${mode.shortLabel} WHISPER"
             saveConfig()
             if (WhisperStateBus.state.value.isRunning) {
                 WhisperForegroundService.start(this)
-                Toast.makeText(this, "Mod güncellendi: ${mode.label}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Mode switched: ${mode.label}", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -598,14 +670,14 @@ class MainActivity : AppCompatActivity() {
                     tts?.speak(sc.whisperText, TextToSpeech.QUEUE_FLUSH, null, "demo_$demoIndex")
                 }
             } else {
-                WhisperStateBus.appendEntry(TranscriptEntry(isWhisper = false, label = sc.verdict, text = "Sessiz kaldı (${sc.visualCue})", timestamp = ts))
-                WhisperStateBus.update { it.copy(latestWhisper = "[SESSİZ] ${sc.verdict}") }
+                WhisperStateBus.appendEntry(TranscriptEntry(isWhisper = false, label = sc.verdict, text = "Stayed muted (${sc.visualCue})", timestamp = ts))
+                WhisperStateBus.update { it.copy(latestWhisper = "[MUTED] ${sc.verdict}") }
             }
         }
 
         binding.sbVolume.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                binding.tvVolumeVal.text = "%$progress"
+                binding.tvVolumeVal.text = "$progress%"
                 if (fromUser) {
                     config = config.copy(whisperVolume = progress / 100f)
                     saveConfig(updateLiveTuning = true)
@@ -632,7 +704,7 @@ class MainActivity : AppCompatActivity() {
         binding.sbVoiceThreshold.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                 val pct = 25 + progress
-                binding.tvVoiceThresholdVal.text = "%$pct"
+                binding.tvVoiceThresholdVal.text = "$pct%"
                 if (fromUser) {
                     config = config.copy(voiceMatchThreshold = pct / 100f)
                     saveConfig(updateLiveTuning = true)
@@ -687,7 +759,7 @@ class MainActivity : AppCompatActivity() {
     private fun requestIgnoreBatteryOptimization() {
         val pm = getSystemService(POWER_SERVICE) as PowerManager
         if (pm.isIgnoringBatteryOptimizations(packageName)) {
-            Toast.makeText(this, "Pil optimizasyonu zaten kapalı ✓", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Battery optimization is already disabled ✓", Toast.LENGTH_SHORT).show()
             updateBatteryOptButton()
             return
         }
@@ -699,7 +771,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             } catch (_: Throwable) {
-                Toast.makeText(this, "Ayarlar > Pil kısmından WhisperGlass için kısıtlamasız seçin.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Go to Settings > Battery and set WhisperGlass to Unrestricted.", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -743,7 +815,7 @@ class MainActivity : AppCompatActivity() {
         if (NeuralSpeakerVerifier.getSavedTemplateCount(this) == 0) {
             Toast.makeText(
                 this,
-                "İngilizce otomatik engellenir. Türkçe denemeler için gözlük kullanıcısı 'Sesimi Tanıt' yapmalı.",
+                "English speech is auto-muted. Tip: tap 'Enroll My Voice' so your Turkish words stay muted too.",
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -847,80 +919,80 @@ class MainActivity : AppCompatActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 WhisperStateBus.state.collect { st ->
                     if (st.isRunning) {
-                        binding.btnStartStop.text = "DURDUR — AKTİF ÇEVİRİYOR"
+                        binding.btnStartStop.text = "STOP — LIVE TRANSLATING"
                         binding.btnStartStop.setBackgroundColor(getColor(R.color.wg_crimson))
                         binding.btnStartStop.setTextColor(getColor(R.color.wg_text_primary))
                         binding.btnTeachLastVoice.visibility = View.VISIBLE
                     } else {
-                        binding.btnStartStop.text = "BAŞLAT — ETRAFI ÇEVİR"
+                        binding.btnStartStop.text = "START — LIVE TRANSLATE"
                         binding.btnStartStop.setBackgroundColor(getColor(R.color.wg_amber))
                         binding.btnStartStop.setTextColor(getColor(R.color.wg_amber_dark))
                         binding.btnTeachLastVoice.visibility = View.GONE
                     }
 
                     val (badgeText, badgeColor) = when (st.connectionState) {
-                        "connected" -> "CANLI" to getColor(R.color.wg_emerald)
-                        "connecting" -> "BAĞLANIYOR" to getColor(R.color.wg_amber)
-                        "error" -> "HATA" to getColor(R.color.wg_crimson)
-                        else -> "HAZIR" to getColor(R.color.wg_text_secondary)
+                        "connected" -> "LIVE" to getColor(R.color.wg_emerald)
+                        "connecting" -> "CONNECTING" to getColor(R.color.wg_amber)
+                        "error" -> "ERROR" to getColor(R.color.wg_crimson)
+                        else -> "READY" to getColor(R.color.wg_text_secondary)
                     }
                     binding.tvStatusBadge.text = badgeText
                     binding.tvStatusBadge.setTextColor(badgeColor)
 
                     val latStr = st.latencyMs?.let { "$it ms" } ?: "-- ms"
-                    val simPart = if (st.voiceSimilarityPct > 0) " · CAM++ %${st.voiceSimilarityPct}" else ""
+                    val simPart = if (st.voiceSimilarityPct > 0) " · ID ${st.voiceSimilarityPct}%" else ""
                     binding.tvTelemetry.text = "${st.statusDetail} · $latStr · ${st.rmsDb} dB$simPart"
 
                     binding.pbAudioLevel.progress = (st.rmsDb + 72).coerceIn(0, 72)
                     binding.tvWhisperText.text = st.latestWhisper
 
-                    val distLabel = if (st.lastDistanceTag.isNotEmpty()) "MESAFE: ${st.lastDistanceTag}" else "MESAFE: --"
+                    val distLabel = if (st.lastDistanceTag.isNotEmpty()) "RANGE: ${st.lastDistanceTag}" else "RANGE: --"
                     binding.tvDistancePill.text = distLabel
                     binding.tvDistancePill.setTextColor(
                         when (st.lastDistanceTag) {
-                            "YAKIN" -> getColor(R.color.wg_emerald)
-                            "UZAK" -> getColor(R.color.wg_amber)
+                            "NEAR" -> getColor(R.color.wg_emerald)
+                            "FAR" -> getColor(R.color.wg_amber)
                             else -> getColor(R.color.wg_text_muted)
                         }
                     )
 
-                    binding.tvQueuePill.text = "KUYRUK: ${st.queueDepth}"
+                    binding.tvQueuePill.text = "QUEUE: ${st.queueDepth}"
                     binding.tvQueuePill.setTextColor(
                         if (st.queueDepth > 0) getColor(R.color.wg_amber) else getColor(R.color.wg_text_muted)
                     )
 
                     if (st.sleepProtectionActive) {
-                        binding.tvSleepPill.text = "UYKU KORUMASI ✓"
+                        binding.tvSleepPill.text = "SLEEP GUARD ✓"
                         binding.tvSleepPill.setTextColor(getColor(R.color.wg_emerald))
                     } else {
-                        binding.tvSleepPill.text = "UYKU KORUMASI: HAZIR"
+                        binding.tvSleepPill.text = "SLEEP GUARD: READY"
                         binding.tvSleepPill.setTextColor(getColor(R.color.wg_text_muted))
                     }
 
                     val lastHeard = st.entries.lastOrNull { !it.isWhisper }?.text?.trim()
                     if (!lastHeard.isNullOrBlank()) {
                         binding.tvHeardPreview.visibility = View.VISIBLE
-                        binding.tvHeardPreview.text = "Duyulan: $lastHeard"
+                        binding.tvHeardPreview.text = "Heard: $lastHeard"
                     } else {
                         binding.tvHeardPreview.visibility = View.GONE
                     }
 
                     val (gateText, gateColor) = when {
-                        st.wearerSpeaking -> "MANUEL SUSTURULDU" to getColor(R.color.wg_crimson)
-                        st.wearerVoiceAutoBlocked -> "KENDİ SESİN (%${st.voiceSimilarityPct}) · ENGELLENDİ" to getColor(R.color.wg_crimson)
-                        st.questionForWearerAlert -> "SANA SORU YÖNELTİLDİ!" to getColor(R.color.wg_amber)
-                        st.isWhispering -> "İNGİLİZCE FISILDANIYOR" to getColor(R.color.wg_amber)
-                        st.isRunning && st.gateOpen -> "KONUŞMA ALGILANDI" to getColor(R.color.wg_emerald)
-                        st.isRunning -> "ETRAF DİNLENİYOR" to getColor(R.color.wg_text_secondary)
-                        else -> "BEKLEMEDE" to getColor(R.color.wg_text_muted)
+                        st.wearerSpeaking -> "MUTED (SPEAKING)" to getColor(R.color.wg_crimson)
+                        st.wearerVoiceAutoBlocked -> "YOUR VOICE (${st.voiceSimilarityPct}%) · MUTED" to getColor(R.color.wg_crimson)
+                        st.questionForWearerAlert -> "QUESTION FOR YOU!" to getColor(R.color.wg_amber)
+                        st.isWhispering -> "WHISPERING" to getColor(R.color.wg_amber)
+                        st.isRunning && st.gateOpen -> "SPEECH DETECTED" to getColor(R.color.wg_emerald)
+                        st.isRunning -> "LISTENING" to getColor(R.color.wg_text_secondary)
+                        else -> "STANDBY" to getColor(R.color.wg_text_muted)
                     }
                     binding.tvGateState.text = gateText
                     binding.tvGateState.setTextColor(gateColor)
 
-                    binding.btnWearerSpeaking.text = if (st.wearerSpeaking) "Dinlemeye Dön" else "Ben Konuşuyorum"
+                    binding.btnWearerSpeaking.text = if (st.wearerSpeaking) "Resume Listening" else "I'm Speaking"
 
                     if (st.isRunning && config.cameraEnabled) {
-                        binding.tvCamStats.text = "GÖZ TEMASI: ${st.framesSent}"
+                        binding.tvCamStats.text = "GAZE FRAMES: ${st.framesSent}"
                     }
 
                     if (st.entries.isNotEmpty()) {

@@ -15,7 +15,7 @@ data class TranscriptEntry(
 data class WhisperUiState(
     val isRunning: Boolean = false,
     val connectionState: String = "idle",
-    val statusDetail: String = "Hazır",
+    val statusDetail: String = "Ready",
     val latencyMs: Int? = null,
     val rmsDb: Int = -72,
     val vadProb: Float = 0f,
@@ -30,7 +30,7 @@ data class WhisperUiState(
     val isWhispering: Boolean = false,
     val wearerSpeaking: Boolean = false,
     val micMuted: Boolean = false,
-    val latestWhisper: String = "Önce sesinizi tanıtın; sonra Başlat'a basın. Yapay zeka ses tanıma kendi sesinizi engeller, yakın ve uzak konuşmaları sıraya alıp ekran kapalıyken bile fısıldar.",
+    val latestWhisper: String = "Enroll your voice once, then tap Start. Your own voice and English speech stay muted while nearby and distant Turkish is queued and whispered in English.",
     val framesSent: Int = 0,
     val framesSkipped: Int = 0,
     val entries: List<TranscriptEntry> = emptyList(),

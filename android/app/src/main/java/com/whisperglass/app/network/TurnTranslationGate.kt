@@ -123,7 +123,7 @@ class TurnTranslationGate(
         // 1. Explicit Gemini SKIP sentinel -> instant 100% silent drop!
         val outCleanUpper = outText.uppercase(Locale.ROOT).replace(Regex("[^A-Z]"), "")
         if (outCleanUpper == "SKIP" || outCleanUpper.startsWith("SKIP")) {
-            rejectTurn("Gemini SKIP — Türkçe dışı/İngilizce konuşma sessize alındı")
+            rejectTurn("Gemini SKIP — non-Turkish/English speech muted")
             return
         }
 
@@ -131,7 +131,7 @@ class TurnTranslationGate(
         if (inText.length >= 3) {
             val langVerdict = classifyLanguage(inText)
             if (langVerdict == LangVerdict.ENGLISH) {
-                rejectTurn("İngilizce konuşma algılandı (TR→EN filtresi engelledi): \"$inText\"")
+                rejectTurn("English speech muted (TR→EN filter): \"$inText\"")
                 return
             }
             if (langVerdict == LangVerdict.TURKISH && outText.length >= 4 && !outCleanUpper.startsWith("SK")) {
@@ -142,16 +142,15 @@ class TurnTranslationGate(
 
         // 3. Echo detection: if input and output share >= 60% words (input was already English!)
         if (inText.length >= 6 && outText.length >= 6 && isEnglishEcho(inText, outText)) {
-            rejectTurn("İngilizce tekrar/yankı engellendi")
+            rejectTurn("English echo muted")
             return
         }
 
         // 4. Approve once we have a non-SKIP output of >= 6 chars and no English input match,
         // or when forced after buffer cap
         if (forceFinalize) {
-            // Final check: if input has ANY English signal and zero Turkish signal, reject
             if (inText.isNotEmpty() && classifyLanguage(inText) == LangVerdict.ENGLISH) {
-                rejectTurn("İngilizce konuşma engellendi")
+                rejectTurn("English speech muted")
             } else {
                 approveAndFlushPending()
             }

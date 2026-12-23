@@ -109,7 +109,7 @@ class NativeAudioEngine(
 
         audioRecord = createAudioRecord(preferredSource, recBufSize)
             ?: createAudioRecord(MediaRecorder.AudioSource.MIC, recBufSize)
-            ?: throw IllegalStateException("Mikrofon başlatılamadı (AudioRecord init failed).")
+            ?: throw IllegalStateException("Microphone could not be started (AudioRecord init failed).")
 
         attachAudioEffects(audioRecord!!.audioSessionId, useBluetoothSco)
         audioRecord!!.startRecording()
