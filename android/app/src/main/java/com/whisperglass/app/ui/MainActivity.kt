@@ -158,13 +158,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun showWhatsNewDialog() {
         val message = """
-            • 100% English Interface — Built cleanly for English-speaking smart-glasses wearers.
+            • Instant, Reliable Connection Fix — Fixed stale-socket reconnect races that could stick on CONNECTING, added a 7.5s handshake timeout, 3-level setup fallback, and automatic model fallback.
 
-            • Top App Bar & Version Badge — Sits cleanly below your phone's status bar and notification icons, always showing the installed version (v${BuildConfig.VERSION_NAME}).
+            • 100% Pure English Interface & Visible Version Badge (v${BuildConfig.VERSION_NAME}).
 
-            • 100% English & Echo Mute Gate — In TR → EN mode, English speech and echoes are automatically silenced before reaching your ear.
+            • Top App Bar — Sits cleanly below your phone's status bar and notification icons (Android 15 ready).
 
-            • "That Was Me — Mute & Learn Voice" — One tap during live mode instantly silences and teaches your voice (even when trying Turkish words) without stopping translation.
+            • 100% English & Echo Mute Gate + "That Was Me — Mute & Learn Voice" live button.
 
             • Sleep Mode Guard — Keeps listening & queuing near/far Turkish speech even with your screen locked.
         """.trimIndent()

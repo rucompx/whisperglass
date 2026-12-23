@@ -134,6 +134,7 @@ class WhisperForegroundService : Service() {
     @Volatile private var turnGate: TurnTranslationGate? = null
     private var consumerThread: Thread? = null
     private val sessionActive = AtomicBoolean(false)
+    private val sessionGen = java.util.concurrent.atomic.AtomicLong(0L)
     @Volatile private var turnDoneLatch: CountDownLatch? = null
 
     private var currentConfig: WhisperConfig = WhisperConfig()
@@ -271,6 +272,7 @@ class WhisperForegroundService : Service() {
         acquireSleepProtectionLocks()
 
         teardownPipelineAndNetwork()
+        val myGen = sessionGen.incrementAndGet()
         sessionActive.set(true)
 
         WhisperStateBus.update {
@@ -291,10 +293,15 @@ class WhisperForegroundService : Service() {
         }
 
         initExecutor.execute {
-            if (!sessionActive.get()) return@execute
+            if (!sessionActive.get() || sessionGen.get() != myGen) return@execute
             try {
                 val vad = SileroVadEngine(this@WhisperForegroundService)
                 val verifier = NeuralSpeakerVerifier(this@WhisperForegroundService)
+                if (!sessionActive.get() || sessionGen.get() != myGen) {
+                    vad.close()
+                    verifier.close()
+                    return@execute
+                }
                 sileroVad = vad
                 neuralVerifier = verifier
 
@@ -552,6 +559,7 @@ class WhisperForegroundService : Service() {
     }
 
     private fun teardownPipelineAndNetwork() {
+        sessionGen.incrementAndGet()
         sessionActive.set(false)
         turnDoneLatch?.countDown()
         turnDoneLatch = null
