@@ -126,6 +126,92 @@
                 app:cornerRadius="8dp" />
         </LinearLayout>
 
+        <!-- VOICE ENROLLMENT CARD (KENDİ SESİMİ TANIT) -->
+        <LinearLayout
+            android:id="@+id/cardVoiceEnroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:paddingHorizontal="14dp"
+            android:paddingVertical="10dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tvVoiceEnrollTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Kendi Sesini Tanıt (Önerilen)"
+                        android:textColor="@color/wg_amber"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvVoiceEnrollSub"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="Kendi sözlerin çevrilmez; başkası Türkçe konuşursa İngilizce prompt fısıldar"
+                        android:textColor="@color/wg_text_secondary"
+                        android:textSize="11.5sp" />
+                </LinearLayout>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnEnrollVoice"
+                    android:layout_width="wrap_content"
+                    android:layout_height="38dp"
+                    android:layout_marginStart="8dp"
+                    android:text="Sesimi Tanıt"
+                    android:textColor="@color/wg_amber_dark"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/wg_amber"
+                    app:cornerRadius="8dp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/layoutEnrollProgress"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_inset"
+                android:orientation="vertical"
+                android:padding="10dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/tvEnrollPrompt"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Şimdi normal sesinizle okuyun:\n&quot;Merhaba, bu benim kendi sesim. Ben konuşurken sistem sessiz kalacak, sadece başkalarını çevirecek.&quot;"
+                    android:textColor="@color/wg_text_primary"
+                    android:textSize="12.5sp" />
+
+                <ProgressBar
+                    android:id="@+id/pbEnrollProgress"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="8dp"
+                    android:layout_marginTop="8dp"
+                    android:max="100"
+                    android:progress="0"
+                    android:progressTint="@color/wg_amber"
+                    android:progressBackgroundTint="@color/wg_border" />
+            </LinearLayout>
+        </LinearLayout>
+
         <!-- VIEWFINDER + WHISPER HUD CARD -->
         <LinearLayout
             android:layout_width="match_parent"
@@ -691,12 +777,62 @@
                 android:max="40"
                 android:progress="18" />
 
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Kendi Sesim Eşleşme Eşiği"
+                    android:textColor="@color/wg_text_secondary"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tvVoiceThresholdVal"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:text="%85"
+                    android:textColor="@color/wg_text_primary"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <SeekBar
+                android:id="@+id/sbVoiceThreshold"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="23"
+                android:progress="13" />
+
             <!-- Switches -->
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/swOtherTrToEn"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:checked="true"
+                android:text="Başkası Türkçe konuşursa İngilizce prompt fısılda"
+                android:textColor="@color/wg_text_primary"
+                android:textSize="13sp" />
+
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/swVoiceIdEnabled"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="Kendi sesimi otomatik tanı ve çevirme"
+                android:textColor="@color/wg_text_primary"
+                android:textSize="13sp" />
+
             <com.google.android.material.switchmaterial.SwitchMaterial
                 android:id="@+id/swProactiveAudio"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
                 android:checked="true"
                 android:text="Native Proactive Audio (Alakasız seste sus)"
                 android:textColor="@color/wg_text_primary"

@@ -20,9 +20,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * Always-on resilient Gemini Multimodal Live API WebSocket client (BidiGenerateContent):
  * - 20s OkHttp ping keepalive prevents mobile carrier NAT drops
- * - Uses modern realtimeInput.audio & realtimeInput.video (not deprecated mediaChunks)
- * - Native proactivity.proactiveAudio + automatic compatibility fallback
- * - contextWindowCompression.slidingWindow + sessionResumption + auto-reconnect on goAway/drop
+ * - Optional silent wearer voice reference calibration right after setupComplete
+ * - Modern realtimeInput.audio & realtimeInput.video
+ * - Native proactivity.proactiveAudio + automatic fallback
+ * - contextWindowCompression.slidingWindow + sessionResumption + auto-reconnect
  */
 class GeminiLiveClient(
     private val onState: (state: String, detail: String) -> Unit,
@@ -45,6 +46,9 @@ class GeminiLiveClient(
     @Volatile private var ws: WebSocket? = null
     @Volatile private var isSetupComplete = false
     @Volatile private var config: WhisperConfig? = null
+    @Volatile private var wearerWavBase64: String? = null
+    @Volatile private var suppressCalibrationUntilMs = 0L
+    @Volatile private var awaitingCalibrationDone = false
     @Volatile private var resumptionHandle: String? = null
     @Volatile private var useProactiveCurrent = true
     @Volatile private var reconnectAttempt = 0
@@ -55,8 +59,9 @@ class GeminiLiveClient(
         if (active.get()) openSocket()
     }
 
-    fun connect(cfg: WhisperConfig) {
+    fun connect(cfg: WhisperConfig, enrolledVoiceWavBase64: String? = null) {
         config = cfg
+        wearerWavBase64 = enrolledVoiceWavBase64
         useProactiveCurrent = cfg.proactiveAudio
         resumptionHandle = null
         reconnectAttempt = 0
@@ -73,6 +78,7 @@ class GeminiLiveClient(
 
         mainHandler.removeCallbacks(reconnectRunnable)
         isSetupComplete = false
+        awaitingCalibrationDone = false
         try { ws?.close(1000, "reconnecting") } catch (_: Throwable) {}
 
         val encodedKey = URLEncoder.encode(cfg.apiKey.trim(), "UTF-8")
@@ -112,7 +118,6 @@ class GeminiLiveClient(
                     return
                 }
 
-                // Graceful fallback if model rejects proactivity field
                 if (!wasReady && useProactiveCurrent && (code == 1007 || reason.contains("proactiv", ignoreCase = true))) {
                     useProactiveCurrent = false
                     onLog("Model proactivity alanını reddetti; prompt filtresiyle yeniden bağlanılıyor...")
@@ -120,14 +125,12 @@ class GeminiLiveClient(
                     return
                 }
 
-                // Auth error (401/403/1008 bad key) -> stop retrying blindly
                 if (!wasReady && (code == 1008 || reason.contains("API key", ignoreCase = true))) {
                     active.set(false)
                     onState("error", "API anahtarı veya model erişim hatası ($code): $reason")
                     return
                 }
 
-                // Always-on auto-reconnect for continuous service
                 scheduleReconnect()
             }
 
@@ -186,7 +189,8 @@ class GeminiLiveClient(
             .put("sessionResumption", sessionResumption)
 
         if (!isTranslateOnly) {
-            val instruction = PromptEngine.buildSystemInstruction(cfg)
+            val hasVoice = !wearerWavBase64.isNullOrBlank() && cfg.voiceIdEnabled
+            val instruction = PromptEngine.buildSystemInstruction(cfg, hasEnrolledVoice = hasVoice)
             setup.put(
                 "systemInstruction",
                 JSONObject().put("parts", JSONArray().put(JSONObject().put("text", instruction)))
@@ -196,8 +200,48 @@ class GeminiLiveClient(
             }
         }
 
-        val root = JSONObject().put("setup", setup)
-        webSocket.send(root.toString())
+        webSocket.send(JSONObject().put("setup", setup).toString())
+    }
+
+    private fun sendWearerVoiceCalibration(wavBase64: String) {
+        val cfg = config ?: return
+        if (cfg.model.contains("translate", ignoreCase = true)) return
+        try {
+            awaitingCalibrationDone = true
+            suppressCalibrationUntilMs = SystemClock.elapsedRealtime() + 3500L
+
+            val parts = JSONArray()
+                .put(
+                    JSONObject().put(
+                        "inlineData",
+                        JSONObject()
+                            .put("mimeType", "audio/wav")
+                            .put("data", wavBase64)
+                    )
+                )
+                .put(
+                    JSONObject().put(
+                        "text",
+                        "SESSİZ SES KALİBRASYONU: Yukarıdaki ses kaydı kullanıcının (takıcının) KENDİ SESİDİR. Bu ses tonunda konuşan kişiyi oturum boyunca KULLANICI olarak tanı ve onun söylediklerini (Türkçe veya İngilizce) ASLA çevirme, ASLA cevaplama. Yalnızca BAŞKA KİŞİLER konuştuğunda çalış. Şimdi sesli yanıt verme."
+                    )
+                )
+
+            val turn = JSONObject()
+                .put("role", "user")
+                .put("parts", parts)
+
+            val payload = JSONObject().put(
+                "clientContent",
+                JSONObject()
+                    .put("turns", JSONArray().put(turn))
+                    .put("turnComplete", true)
+            )
+            ws?.send(payload.toString())
+            onLog("Kullanıcı ses referansı modele kalibre edildi.")
+        } catch (t: Throwable) {
+            awaitingCalibrationDone = false
+            onLog("Ses kalibrasyonu atlandı: ${t.message}")
+        }
     }
 
     private fun handleMessage(raw: String) {
@@ -210,8 +254,18 @@ class GeminiLiveClient(
         if (msg.has("setupComplete")) {
             isSetupComplete = true
             reconnectAttempt = 0
-            onState("connected", "Canlı · Fısıltı Aktif")
-            onLog("Oturum hazır (${config?.model})")
+            val cfg = config
+            val wav = wearerWavBase64
+            if (resumptionHandle == null && cfg?.voiceIdEnabled == true && !wav.isNullOrBlank()) {
+                sendWearerVoiceCalibration(wav)
+            }
+            val label = if (!wav.isNullOrBlank() && cfg?.voiceIdEnabled == true) {
+                "Canlı · Ses İzi Aktif"
+            } else {
+                "Canlı · Fısıltı Aktif"
+            }
+            onState("connected", label)
+            onLog("Oturum hazır (${cfg?.model})")
             return
         }
 
@@ -228,37 +282,44 @@ class GeminiLiveClient(
 
         val sc = msg.optJSONObject("serverContent") ?: return
 
+        val suppressingCalib = awaitingCalibrationDone && SystemClock.elapsedRealtime() < suppressCalibrationUntilMs
+
         if (sc.optBoolean("interrupted", false)) {
             awaitingFirstAudio = false
             onInterrupted()
         }
 
-        sc.optJSONObject("inputTranscription")?.optString("text", "")?.takeIf { it.isNotEmpty() }?.let {
-            onInputTranscript(it)
-        }
+        if (!suppressingCalib) {
+            sc.optJSONObject("inputTranscription")?.optString("text", "")?.takeIf { it.isNotEmpty() }?.let {
+                onInputTranscript(it)
+            }
 
-        sc.optJSONObject("outputTranscription")?.optString("text", "")?.takeIf { it.isNotEmpty() }?.let {
-            onOutputTranscript(it)
-        }
+            sc.optJSONObject("outputTranscription")?.optString("text", "")?.takeIf { it.isNotEmpty() }?.let {
+                onOutputTranscript(it)
+            }
 
-        val parts = sc.optJSONObject("modelTurn")?.optJSONArray("parts")
-        if (parts != null) {
-            for (i in 0 until parts.length()) {
-                val inline = parts.optJSONObject(i)?.optJSONObject("inlineData") ?: continue
-                val mime = inline.optString("mimeType", "")
-                val data = inline.optString("data", "")
-                if (mime.startsWith("audio/") && data.isNotEmpty()) {
-                    if (awaitingFirstAudio && lastSpeechSentAt > 0L) {
-                        val ms = (SystemClock.elapsedRealtime() - lastSpeechSentAt).toInt()
-                        if (ms in 40..15000) onLatencyMs(ms)
-                        awaitingFirstAudio = false
+            val parts = sc.optJSONObject("modelTurn")?.optJSONArray("parts")
+            if (parts != null) {
+                for (i in 0 until parts.length()) {
+                    val inline = parts.optJSONObject(i)?.optJSONObject("inlineData") ?: continue
+                    val mime = inline.optString("mimeType", "")
+                    val data = inline.optString("data", "")
+                    if (mime.startsWith("audio/") && data.isNotEmpty()) {
+                        if (awaitingFirstAudio && lastSpeechSentAt > 0L) {
+                            val ms = (SystemClock.elapsedRealtime() - lastSpeechSentAt).toInt()
+                            if (ms in 40..15000) onLatencyMs(ms)
+                            awaitingFirstAudio = false
+                        }
+                        onAudioPcm24k(data)
                     }
-                    onAudioPcm24k(data)
                 }
             }
         }
 
         if (sc.optBoolean("turnComplete", false)) {
+            if (awaitingCalibrationDone) {
+                awaitingCalibrationDone = false
+            }
             awaitingFirstAudio = false
             onTurnComplete()
         }
@@ -296,25 +357,10 @@ class GeminiLiveClient(
         ws?.send(payload.toString())
     }
 
-    fun sendQuickNudge(text: String) {
-        if (!isSetupComplete) return
-        lastSpeechSentAt = SystemClock.elapsedRealtime()
-        awaitingFirstAudio = true
-        val turn = JSONObject()
-            .put("role", "user")
-            .put("parts", JSONArray().put(JSONObject().put("text", text)))
-        val payload = JSONObject().put(
-            "clientContent",
-            JSONObject()
-                .put("turns", JSONArray().put(turn))
-                .put("turnComplete", true)
-        )
-        ws?.send(payload.toString())
-    }
-
     fun disconnect() {
         active.set(false)
         isSetupComplete = false
+        awaitingCalibrationDone = false
         resumptionHandle = null
         mainHandler.removeCallbacks(reconnectRunnable)
         try { ws?.close(1000, "user-stop") } catch (_: Throwable) {}

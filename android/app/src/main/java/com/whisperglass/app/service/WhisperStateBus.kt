@@ -14,15 +14,17 @@ data class TranscriptEntry(
 
 data class WhisperUiState(
     val isRunning: Boolean = false,
-    val connectionState: String = "idle", // idle | connecting | connected | error
+    val connectionState: String = "idle",
     val statusDetail: String = "Hazır",
     val latencyMs: Int? = null,
     val rmsDb: Int = -72,
     val gateOpen: Boolean = false,
+    val voiceSimilarityPct: Int = 0,
+    val wearerVoiceAutoBlocked: Boolean = false,
     val isWhispering: Boolean = false,
     val wearerSpeaking: Boolean = false,
     val micMuted: Boolean = false,
-    val latestWhisper: String = "Başlat'a bastığınızda sistem ekran kapansa bile arka planda sürekli aktif kalır ve kulaklığınıza fısıldar.",
+    val latestWhisper: String = "Önce sesinizi tanıtın; sonra Başlat'a basın. Kendi sözleriniz çevrilmez, başkası Türkçe konuşursa İngilizce prompt olarak fısıldanır.",
     val framesSent: Int = 0,
     val framesSkipped: Int = 0,
     val entries: List<TranscriptEntry> = emptyList(),
@@ -62,9 +64,5 @@ object WhisperStateBus {
         _state.update { cur ->
             cur.copy(logs = (listOf(line) + cur.logs).take(35))
         }
-    }
-
-    fun clearEntries() {
-        _state.update { it.copy(entries = emptyList()) }
     }
 }

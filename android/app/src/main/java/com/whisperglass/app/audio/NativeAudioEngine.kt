@@ -26,17 +26,18 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * Native low-latency Android Audio Engine:
- * - AudioRecord at native 16 kHz 16-bit LE Mono PCM (100 ms chunks = 3200 bytes)
+ * Native low-latency Android Audio Engine with on-device Wearer Voice Suppression:
+ * - AudioRecord at 16 kHz 16-bit LE Mono PCM (100 ms chunks = 3200 bytes)
  * - Hardware AEC, NoiseSuppressor, AGC attached to AudioRecord session
+ * - Real-time WearerVoiceMatcher suppresses wearer's own speech automatically
  * - Soft RMS dB Noise Gate with 450 ms hangover (keeps server VAD clock steady)
- * - AudioTrack at native 24 kHz 16-bit LE Mono PCM with instant <10 ms barge-in flush
- * - Bluetooth HD A2DP whisper output by default, optional Bluetooth SCO mic routing
+ * - AudioTrack at 24 kHz 16-bit LE Mono PCM with instant <10 ms barge-in flush
  */
 class NativeAudioEngine(
     private val context: Context,
+    private val voiceMatcher: WearerVoiceMatcher,
     private val onPcmChunk: (base64Pcm16k: String, gateOpen: Boolean) -> Unit,
-    private val onMeter: (db: Int, gateOpen: Boolean) -> Unit,
+    private val onMeter: (db: Int, gateOpen: Boolean, voiceSimPct: Int, wearerBlocked: Boolean) -> Unit,
     private val onPlaybackActive: (active: Boolean) -> Unit
 ) {
     companion object {
@@ -49,9 +50,12 @@ class NativeAudioEngine(
 
     private val running = AtomicBoolean(false)
     @Volatile var micMuted: Boolean = false
-    @Volatile var wearerSpeaking: Boolean = false
+    @Volatile var wearerSpeakingManual: Boolean = false
+    @Volatile var voiceIdEnabled: Boolean = true
+    @Volatile var voiceMatchThreshold: Float = 0.85f
     @Volatile var noiseGateDb: Int = -46
     @Volatile var whisperVolume: Float = 0.85f
+    @Volatile private var autoBlockedNow: Boolean = false
 
     private var audioRecord: AudioRecord? = null
     private var audioTrack: AudioTrack? = null
@@ -69,6 +73,7 @@ class NativeAudioEngine(
     fun start(useBluetoothSco: Boolean) {
         if (!running.compareAndSet(false, true)) return
 
+        voiceMatcher.resetLiveState()
         configureAudioRouting(useBluetoothSco)
 
         // 1. Initialize 24 kHz Whisper AudioTrack
@@ -82,7 +87,6 @@ class NativeAudioEngine(
         val usage = if (useBluetoothSco) {
             AudioAttributes.USAGE_VOICE_COMMUNICATION
         } else {
-            // USAGE_MEDIA + CONTENT_TYPE_SPEECH delivers crisp 24 kHz HD audio to Bluetooth A2DP earbuds
             AudioAttributes.USAGE_MEDIA
         }
 
@@ -120,11 +124,10 @@ class NativeAudioEngine(
             ?: createAudioRecord(MediaRecorder.AudioSource.MIC, recBufSize)
             ?: throw IllegalStateException("Mikrofon başlatılamadı (AudioRecord init failed).")
 
-        val sessionId = audioRecord!!.audioSessionId
-        attachAudioEffects(sessionId)
+        attachAudioEffects(audioRecord!!.audioSessionId)
         audioRecord!!.startRecording()
 
-        // 3. Start Playback Loop Thread
+        // 3. Playback Loop Thread
         playbackThread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
             var isSpeakingNow = false
@@ -137,7 +140,7 @@ class NativeAudioEngine(
                     }
                     continue
                 }
-                if (wearerSpeaking) continue
+                if (wearerSpeakingManual) continue
                 if (!isSpeakingNow) {
                     isSpeakingNow = true
                     onPlaybackActive(true)
@@ -151,7 +154,7 @@ class NativeAudioEngine(
             if (isSpeakingNow) onPlaybackActive(false)
         }, "WhisperAudioPlay").apply { start() }
 
-        // 4. Start Capture Loop Thread
+        // 4. Capture + Real-time Voiceprint Filter Loop Thread
         captureThread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
             val buffer = ByteArray(CHUNK_BYTES)
@@ -172,15 +175,30 @@ class NativeAudioEngine(
                 val now = System.currentTimeMillis()
                 if (db >= noiseGateDb) lastAboveGate = now
                 val gateOpen = (db >= noiseGateDb || (now - lastAboveGate) < GATE_HANGOVER_MS)
-                val effectiveOpen = gateOpen && !micMuted && !wearerSpeaking
 
-                onMeter(db, effectiveOpen)
+                var simPct = 0
+                var wearerBlocked = false
+                if (gateOpen && voiceIdEnabled && voiceMatcher.hasProfile() && !micMuted && !wearerSpeakingManual) {
+                    val match = voiceMatcher.matchLiveChunk(buffer, voiceMatchThreshold)
+                    simPct = match.similarityPct
+                    wearerBlocked = match.isWearer
+                }
 
-                if (micMuted || wearerSpeaking) continue
+                if (wearerBlocked && !autoBlockedNow) {
+                    // Wearer started speaking -> flush any ongoing whisper immediately
+                    flushPlayback()
+                }
+                autoBlockedNow = wearerBlocked
 
-                val payload = if (gateOpen) buffer else silence
+                val effectiveOpen = gateOpen && !micMuted && !wearerSpeakingManual && !wearerBlocked
+                onMeter(db, effectiveOpen, simPct, wearerBlocked)
+
+                if (micMuted) continue
+
+                // Send silence frames when noise-gated OR wearer is speaking (keeps server VAD clean without hearing wearer)
+                val payload = if (effectiveOpen) buffer else silence
                 val b64 = Base64.encodeToString(payload, Base64.NO_WRAP)
-                onPcmChunk(b64, gateOpen)
+                onPcmChunk(b64, effectiveOpen)
             }
         }, "WhisperAudioRec").apply { start() }
     }
@@ -262,7 +280,7 @@ class NativeAudioEngine(
     }
 
     fun enqueuePcm24kBase64(base64: String) {
-        if (!running.get() || wearerSpeaking) return
+        if (!running.get() || wearerSpeakingManual || autoBlockedNow) return
         val bytes = try {
             Base64.decode(base64, Base64.DEFAULT)
         } catch (_: Throwable) {
@@ -275,7 +293,6 @@ class NativeAudioEngine(
         }
     }
 
-    /** Instant <10 ms barge-in / wearer-speaking audio flush */
     fun flushPlayback() {
         playbackQueue.clear()
         try {

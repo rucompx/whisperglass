@@ -18,6 +18,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.whisperglass.app.R
 import com.whisperglass.app.audio.NativeAudioEngine
+import com.whisperglass.app.audio.WearerVoiceMatcher
 import com.whisperglass.app.config.ConfigStore
 import com.whisperglass.app.config.WhisperConfig
 import com.whisperglass.app.network.GeminiLiveClient
@@ -26,11 +27,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/**
- * Always-Active Foreground Service:
- * Keeps microphone capture, Gemini Live WebSocket, and Bluetooth earpiece whispering
- * running continuously even when the phone screen is locked or in a pocket.
- */
 class WhisperForegroundService : Service() {
 
     companion object {
@@ -88,16 +84,16 @@ class WhisperForegroundService : Service() {
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var voiceMatcher: WearerVoiceMatcher? = null
     private var audioEngine: NativeAudioEngine? = null
     private var liveClient: GeminiLiveClient? = null
     private var currentConfig: WhisperConfig = WhisperConfig()
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-    private var inTurnInputActive = false
-    private var inTurnOutputActive = false
 
     override fun onCreate() {
         super.onCreate()
         activeInstance = this
+        voiceMatcher = WearerVoiceMatcher(this)
         ensureNotificationChannel()
     }
 
@@ -110,7 +106,7 @@ class WhisperForegroundService : Service() {
             }
             ACTION_TOGGLE_WEARER_SPEAKING -> {
                 val next = !WhisperStateBus.state.value.wearerSpeaking
-                audioEngine?.wearerSpeaking = next
+                audioEngine?.wearerSpeakingManual = next
                 if (next) audioEngine?.flushPlayback()
                 WhisperStateBus.update { it.copy(wearerSpeaking = next) }
                 refreshNotification()
@@ -127,6 +123,8 @@ class WhisperForegroundService : Service() {
                 val cfg = ConfigStore.load(this)
                 currentConfig = cfg
                 audioEngine?.noiseGateDb = cfg.noiseGateDb
+                audioEngine?.voiceIdEnabled = cfg.voiceIdEnabled
+                audioEngine?.voiceMatchThreshold = cfg.voiceMatchThreshold
                 audioEngine?.updateVolume(cfg.whisperVolume)
                 return START_STICKY
             }
@@ -154,11 +152,13 @@ class WhisperForegroundService : Service() {
             return
         }
 
-        // Start foreground immediately (required within 5 seconds on Android 8+)
+        // Reload enrolled voice profile from disk in case user just enrolled
+        val matcher = WearerVoiceMatcher(this)
+        voiceMatcher = matcher
+
         startForegroundSafe(cfg)
         acquireWakeLock()
 
-        // Clean up any prior session before starting fresh
         audioEngine?.stop()
         liveClient?.disconnect()
 
@@ -169,6 +169,8 @@ class WhisperForegroundService : Service() {
                 statusDetail = "${cfg.model} bağlanıyor...",
                 wearerSpeaking = false,
                 micMuted = false,
+                wearerVoiceAutoBlocked = false,
+                voiceSimilarityPct = 0,
                 framesSent = 0,
                 framesSkipped = 0
             )
@@ -193,17 +195,14 @@ class WhisperForegroundService : Service() {
                 audioEngine?.enqueuePcm24kBase64(b64)
             },
             onInputTranscript = { delta ->
-                val label = if (inTurnInputActive) "ORTAM" else "ORTAM"
-                inTurnInputActive = true
                 WhisperStateBus.updateLastEntryOrAdd(
                     isWhisper = false,
-                    label = label,
+                    label = "ORTAM",
                     delta = delta,
                     timestamp = nowStr()
                 )
             },
             onOutputTranscript = { delta ->
-                inTurnOutputActive = true
                 WhisperStateBus.updateLastEntryOrAdd(
                     isWhisper = true,
                     label = "KULAK FISILTISI",
@@ -214,12 +213,8 @@ class WhisperForegroundService : Service() {
             },
             onInterrupted = {
                 audioEngine?.flushPlayback()
-                inTurnOutputActive = false
             },
-            onTurnComplete = {
-                inTurnInputActive = false
-                inTurnOutputActive = false
-            },
+            onTurnComplete = {},
             onLatencyMs = { ms ->
                 WhisperStateBus.update { it.copy(latencyMs = ms) }
             },
@@ -230,11 +225,19 @@ class WhisperForegroundService : Service() {
 
         audioEngine = NativeAudioEngine(
             context = this,
+            voiceMatcher = matcher,
             onPcmChunk = { b64, gateOpen ->
                 liveClient?.sendAudioPcm16k(b64, gateOpen)
             },
-            onMeter = { db, gateOpen ->
-                WhisperStateBus.update { it.copy(rmsDb = db, gateOpen = gateOpen) }
+            onMeter = { db, gateOpen, simPct, wearerBlocked ->
+                WhisperStateBus.update {
+                    it.copy(
+                        rmsDb = db,
+                        gateOpen = gateOpen,
+                        voiceSimilarityPct = simPct,
+                        wearerVoiceAutoBlocked = wearerBlocked
+                    )
+                }
             },
             onPlaybackActive = { active ->
                 WhisperStateBus.update { it.copy(isWhispering = active) }
@@ -242,12 +245,15 @@ class WhisperForegroundService : Service() {
         ).apply {
             noiseGateDb = cfg.noiseGateDb
             whisperVolume = cfg.whisperVolume
+            voiceIdEnabled = cfg.voiceIdEnabled
+            voiceMatchThreshold = cfg.voiceMatchThreshold
         }
 
         try {
             audioEngine?.start(cfg.useBluetoothSco)
-            liveClient?.connect(cfg)
-            WhisperStateBus.addLog("[${nowStr()}] Sürekli aktif servis başlatıldı (${cfg.mode.label}).")
+            val wavRef = if (cfg.voiceIdEnabled) matcher.getReferenceWavBase64() else null
+            liveClient?.connect(cfg, enrolledVoiceWavBase64 = wavRef)
+            WhisperStateBus.addLog("[${nowStr()}] Sürekli aktif servis başlatıldı (Ses izi: ${matcher.hasProfile()}).")
         } catch (t: Throwable) {
             WhisperStateBus.addLog("[${nowStr()}] Ses başlatma hatası: ${t.message}")
             WhisperStateBus.update {
@@ -275,7 +281,6 @@ class WhisperForegroundService : Service() {
             try {
                 startForeground(NOTIF_ID, notification, serviceType)
             } catch (_: SecurityException) {
-                // Fallback without camera type if restricted by OS
                 startForeground(
                     NOTIF_ID,
                     notification,
@@ -308,6 +313,8 @@ class WhisperForegroundService : Service() {
                 statusDetail = if (it.connectionState == "error") it.statusDetail else "Durduruldu",
                 isWhispering = false,
                 wearerSpeaking = false,
+                wearerVoiceAutoBlocked = false,
+                voiceSimilarityPct = 0,
                 rmsDb = -72,
                 gateOpen = false
             )

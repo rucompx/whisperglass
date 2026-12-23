@@ -4,7 +4,7 @@ import android.content.Context
 
 enum class WhisperMode(val id: String, val label: String, val shortLabel: String) {
     PROMPTER("prompter", "Kulak Arkası Prompter", "PROMPTER"),
-    TRANSLATE("translate", "Simültane Çeviri", "ÇEVİRİ"),
+    TRANSLATE("translate", "Çift Yönlü Çeviri", "ÇEVİRİ"),
     STRICT_GATE("strict_gate", "Sadece Bana Sorulursa", "SIKI FİLTRE");
 
     companion object {
@@ -31,8 +31,11 @@ data class WhisperConfig(
     val wearerName: String = "Kullanıcı",
     val wearerAliases: String = "",
     val nativeLang: String = "Türkçe",
-    val foreignLang: String = "Otomatik (70+ Dil)",
+    val foreignLang: String = "İngilizce",
     val replyInForeign: Boolean = true,
+    val translateOtherTurkishToEnglish: Boolean = true,
+    val voiceIdEnabled: Boolean = true,
+    val voiceMatchThreshold: Float = 0.85f,
     val contextNote: String = "",
     val sensitivity: GateSensitivity = GateSensitivity.BALANCED,
     val proactiveAudio: Boolean = true,
@@ -57,15 +60,18 @@ object ConfigStore {
             wearerName = p.getString("wearerName", "Kullanıcı") ?: "Kullanıcı",
             wearerAliases = p.getString("wearerAliases", "") ?: "",
             nativeLang = p.getString("nativeLang", "Türkçe") ?: "Türkçe",
-            foreignLang = p.getString("foreignLang", "Otomatik (70+ Dil)") ?: "Otomatik (70+ Dil)",
+            foreignLang = p.getString("foreignLang", "İngilizce") ?: "İngilizce",
             replyInForeign = p.getBoolean("replyInForeign", true),
+            translateOtherTurkishToEnglish = p.getBoolean("translateOtherTurkishToEnglish", true),
+            voiceIdEnabled = p.getBoolean("voiceIdEnabled", true),
+            voiceMatchThreshold = p.getFloat("voiceMatchThreshold", 0.85f),
             contextNote = p.getString("contextNote", "") ?: "",
             sensitivity = GateSensitivity.fromId(p.getString("sensitivity", GateSensitivity.BALANCED.id)),
             proactiveAudio = p.getBoolean("proactiveAudio", true),
             noiseGateDb = p.getInt("noiseGateDb", -46),
             whisperVolume = p.getFloat("whisperVolume", 0.85f),
             cameraEnabled = p.getBoolean("cameraEnabled", true),
-            cameraFps = p.getFloat("cameraFps", 1.0f),
+            cameraFps = p.getFloat("cameraFps", 0.5f),
             useBluetoothSco = p.getBoolean("useBluetoothSco", false)
         )
     }
@@ -82,6 +88,9 @@ object ConfigStore {
             .putString("nativeLang", c.nativeLang)
             .putString("foreignLang", c.foreignLang)
             .putBoolean("replyInForeign", c.replyInForeign)
+            .putBoolean("translateOtherTurkishToEnglish", c.translateOtherTurkishToEnglish)
+            .putBoolean("voiceIdEnabled", c.voiceIdEnabled)
+            .putFloat("voiceMatchThreshold", c.voiceMatchThreshold)
             .putString("contextNote", c.contextNote)
             .putString("sensitivity", c.sensitivity.id)
             .putBoolean("proactiveAudio", c.proactiveAudio)
