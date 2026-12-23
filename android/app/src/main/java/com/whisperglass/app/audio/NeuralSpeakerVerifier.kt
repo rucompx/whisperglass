@@ -33,7 +33,12 @@ data class NeuralVoiceScore(
  * - Multi-window enrollment from a single effortless recording (full + halves + centroid, up to 6 templates)
  * - Length-adaptive & sticky-turn verification for rock-solid bilingual (TR + EN) wearer exclusion
  */
-class NeuralSpeakerVerifier(private val context: Context) {
+class NeuralSpeakerVerifier(modelFile: File, private val profileFile: File) {
+
+    constructor(context: Context) : this(
+        extractOnnxAsset(context, MODEL_ASSET, "campplus_int8.onnx"),
+        File(context.filesDir, PROFILE_FILE)
+    )
 
     companion object {
         private const val SAMPLE_RATE = 16000
@@ -96,7 +101,6 @@ class NeuralSpeakerVerifier(private val context: Context) {
     private var sessionCount: Int = 0
 
     init {
-        val modelFile = ensureAssetFile(context, MODEL_ASSET, "campplus_int8.onnx")
         val opts = OrtSession.SessionOptions().apply {
             setIntraOpNumThreads(2)
             setInterOpNumThreads(1)
@@ -117,7 +121,11 @@ class NeuralSpeakerVerifier(private val context: Context) {
         templates = emptyList()
         centroid = null
         sessionCount = 0
-        clearSavedProfile(context)
+        try {
+            profileFile.delete()
+            // Also remove legacy v1 profile if present
+            File(profileFile.parentFile, "neural_wearer_embeddings_v1.json").delete()
+        } catch (_: Throwable) {}
     }
 
     /**
@@ -425,11 +433,11 @@ class NeuralSpeakerVerifier(private val context: Context) {
             .put("version", 2)
             .put("sessions", sessions)
             .put("templates", outer)
-        File(context.filesDir, PROFILE_FILE).writeText(obj.toString())
+        profileFile.writeText(obj.toString())
     }
 
     private fun loadFromDisk() {
-        val f = File(context.filesDir, PROFILE_FILE)
+        val f = profileFile
         if (!f.exists()) return
         try {
             val obj = JSONObject(f.readText())
@@ -449,17 +457,6 @@ class NeuralSpeakerVerifier(private val context: Context) {
             centroid = null
             sessionCount = 0
         }
-    }
-
-    private fun ensureAssetFile(context: Context, assetPath: String, outName: String): File {
-        val dir = File(context.filesDir, "onnx_models").apply { mkdirs() }
-        val dst = File(dir, outName)
-        if (!dst.exists() || dst.length() < 1000) {
-            context.assets.open(assetPath).use { inp ->
-                dst.outputStream().use { out -> inp.copyTo(out) }
-            }
-        }
-        return dst
     }
 
     fun close() {

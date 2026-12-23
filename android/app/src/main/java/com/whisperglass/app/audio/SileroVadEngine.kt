@@ -13,7 +13,9 @@ import java.nio.LongBuffer
  * Runs in <1 ms per frame on mobile CPU; detects quiet distant human speech down to -52 dB
  * while rejecting keyboard clicks, traffic, dishes, and ambient rumble.
  */
-class SileroVadEngine(context: Context) {
+class SileroVadEngine(modelFile: File) {
+
+    constructor(context: Context) : this(extractOnnxAsset(context, MODEL_ASSET, "silero_vad.onnx"))
 
     companion object {
         const val SAMPLE_RATE = 16000L
@@ -31,7 +33,6 @@ class SileroVadEngine(context: Context) {
     private val stateShape = longArrayOf(2, 1, 128)
 
     init {
-        val modelFile = ensureAssetFile(context, MODEL_ASSET, "silero_vad.onnx")
         val opts = OrtSession.SessionOptions().apply {
             setIntraOpNumThreads(1)
             setInterOpNumThreads(1)
@@ -101,16 +102,5 @@ class SileroVadEngine(context: Context) {
 
     fun close() {
         try { session.close() } catch (_: Throwable) {}
-    }
-
-    private fun ensureAssetFile(context: Context, assetPath: String, outName: String): File {
-        val dir = File(context.filesDir, "onnx_models").apply { mkdirs() }
-        val dst = File(dir, outName)
-        if (!dst.exists() || dst.length() < 1000) {
-            context.assets.open(assetPath).use { inp ->
-                dst.outputStream().use { out -> inp.copyTo(out) }
-            }
-        }
-        return dst
     }
 }
