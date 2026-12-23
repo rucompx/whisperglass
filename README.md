@@ -12,7 +12,7 @@ Yeni sürümler çıktıkça bu depo altındaki `releases/` klasörü ve **GitHu
 - **v1.0.0 APK (Doğrudan İndir):** [WhisperGlass-v1.0.0.apk](https://github.com/rucompx/whisperglass/raw/main/releases/WhisperGlass-v1.0.0.apk)
 - **Sürüm Notları & Geçmiş:** [GitHub Releases](https://github.com/rucompx/whisperglass/releases)
 
-> Not: Depo özel (`private`) olduğu için telefon tarayıcınızda GitHub hesabınızla (`rucompx`) oturum açık olmalıdır.
+> GitHub'a giriş yapmadan herhangi bir Android telefondan doğrudan tek tıkla indirebilirsiniz.
 
 ### Telefona Kurulum
 1. **WhisperGlass-latest.apk** bağlantısına dokunup APK dosyasını indirin ve kurun (*Bilinmeyen kaynaklara izin ver*).
