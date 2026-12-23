@@ -56,7 +56,8 @@ whisperglass/
 │           │   └── WhisperStateBus.kt               # StateFlow UI state & live log ring buffer
 │           └── ui/
 │               └── MainActivity.kt                  # 100% English Material UI, inset-safe Top App Bar, version badge, What's New dialog
-├── android/app/src/test/       # JVM unit tests (./gradlew testDebugUnitTest)
+├── android/app/src/test/       # JVM unit tests (./gradlew testDebugUnitTest): output gate + replay harness
+├── scripts/make-synthetic-corpus.sh  # espeak-ng speech corpus for the replay harness in CI
 ├── .github/workflows/android.yml  # CI: unit tests + debug build on every push to main and every pull request
 └── web/                        # Early browser prototype (reference only)
 ```
@@ -116,6 +117,17 @@ cd android
 ```
 
 Release signing reads `WG_STORE_PASS` and `WG_KEY_PASS` from the environment, or from Gradle properties of the same name in `~/.gradle/gradle.properties`. If the keystore is present and a password is missing, the release build fails on purpose.
+
+### Replay harness (measure audio changes without a phone)
+
+`android/app/src/test/java/com/whisperglass/app/replay/` runs WAV recordings through the real on-device chain on the JVM: 140 Hz HPF → GTCRN → Silero VAD → SOV endpointing → CAM++ own-voice check → queue. It uses the production classes and the bundled ONNX models. It stops where the network starts: nothing is sent to Gemini, so it does not measure translation quality or end-to-end latency.
+
+- **Any change to `SpeechSegmentPipeline`, `NeuralSpeakerVerifier`, `NeuralSpeechEnhancer`, `SileroVadEngine` or their thresholds must run the harness before and after, and report both numbers.**
+- A corpus is a folder of WAV files (any sample rate, mono or stereo) plus `corpus.json`. The format is documented at the top of `ReplayCorpus.kt`. Each recording is `other` (must pass), `wearer` (must be muted) or `none` (music/noise: no segment at all).
+- Your own corpus: `WG_CORPUS_DIR=/path/to/corpus ./gradlew testDebugUnitTest --no-daemon`. The report goes to `android/app/build/reports/replay/<name>.md` and to the build log.
+- **Recordings of real people are private. NEVER commit them to this public repository.** Keep the corpus outside the repo (`corpus/` is git-ignored as a safety net).
+- CI builds a synthetic corpus with `scripts/make-synthetic-corpus.sh` (espeak-ng voices, no real person). It proves that speech flows through the chain and guards the endpointing rules. It is NOT evidence of real-world accuracy: formant-synthesis voices are not human speakers.
+- `ReplayHarness.enroll()` copies the constants of `WearerVoiceEnrollmentSession.runAutoEnrollment` (85 Hz HPF, VAD 0.40, -48 dB, 105 frames). If you change one, change the other.
 
 Output APKs:
 - Debug: `android/app/build/outputs/apk/debug/app-debug.apk`

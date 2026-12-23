@@ -90,6 +90,17 @@ android {
     androidResources {
         noCompress += "onnx"
     }
+
+    testOptions {
+        unitTests.all { test ->
+            // The replay harness prints its report; show it (and full failures) in the build log.
+            test.testLogging {
+                showStandardStreams = true
+                exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+            }
+            test.maxHeapSize = "1g"
+        }
+    }
 }
 
 dependencies {
@@ -116,4 +127,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
     testImplementation("junit:junit:4.13.2")
+    // Replay harness: desktop ONNX Runtime natives (same version as the Android runtime above) and a real
+    // org.json, so the JVM unit tests can run the bundled models and the speaker profile code off-device.
+    testImplementation("com.microsoft.onnxruntime:onnxruntime:1.22.0")
+    testImplementation("org.json:json:20240303")
 }

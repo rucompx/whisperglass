@@ -25,8 +25,29 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Unit tests
+      - name: Build synthetic speech corpus (espeak-ng)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq espeak-ng
+          bash ../scripts/make-synthetic-corpus.sh app/build/synthetic-corpus
+
+      - name: Unit tests (gate + replay harness)
         run: ./gradlew testDebugUnitTest --no-daemon
+
+      - name: Replay report
+        if: always()
+        run: |
+          for f in app/build/reports/replay/*.md; do
+            if [ -f "$f" ]; then cat "$f" >> "$GITHUB_STEP_SUMMARY"; fi
+          done
+
+      - name: Upload replay report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: replay-report
+          path: android/app/build/reports/replay/
+          if-no-files-found: ignore
 
       - name: Debug build
         run: ./gradlew assembleDebug --no-daemon

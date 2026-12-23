@@ -8,3 +8,4 @@ android/build/
 android/app/build/
 .idea/
 .DS_Store
+corpus/
