@@ -13,12 +13,14 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
 import android.os.Build
 import android.os.Process
+import android.os.SystemClock
 import android.util.Base64
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.math.min
 
@@ -38,6 +40,9 @@ class NativeAudioEngine(
         const val PLAYBACK_RATE = 24000
         const val FRAME_SAMPLES = SileroVadEngine.FRAME_SAMPLES // 512 = 32 ms
         const val FRAME_BYTES = FRAME_SAMPLES * 2
+
+        // Slack after the estimated end of the scheduled audio: 60 ms wake lead-in + track start + Bluetooth.
+        private const val PLAYBACK_TAIL_MARGIN_MS = 250L
     }
 
     private val running = AtomicBoolean(false)
@@ -56,6 +61,9 @@ class NativeAudioEngine(
     private var playbackThread: Thread? = null
     private val playbackQueue = LinkedBlockingQueue<ByteArray>(240)
     private val playbackLock = Any()
+
+    // Estimated SystemClock.elapsedRealtime() at which all audio enqueued so far has been played.
+    private val playbackEndsAtMs = AtomicLong(0L)
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var scoActive = false
 
@@ -192,7 +200,21 @@ class NativeAudioEngine(
         }, "WhisperAudioRec").apply { start() }
     }
 
-    fun isPlaybackBusy(): Boolean = isCurrentlyPlaying || playbackQueue.isNotEmpty()
+    /**
+     * True while whisper audio is queued or still audible.
+     * This does NOT follow [isCurrentlyPlaying]: that flag stays true for ~1.08 s after the last chunk
+     * (the idle-pause timer that turns the glasses LED off), and the queue consumer must not wait that long
+     * before it sends the next utterance.
+     */
+    fun isPlaybackBusy(): Boolean =
+        playbackQueue.isNotEmpty() ||
+            SystemClock.elapsedRealtime() < playbackEndsAtMs.get() + PLAYBACK_TAIL_MARGIN_MS
+
+    private fun notePlaybackScheduled(pcmByteCount: Int) {
+        val durationMs = pcmByteCount * 1000L / (PLAYBACK_RATE * 2)
+        val now = SystemClock.elapsedRealtime()
+        playbackEndsAtMs.updateAndGet { prev -> max(prev, now) + durationMs }
+    }
 
     fun enqueuePcm24kBase64(base64: String) {
         if (!running.get() || wearerSpeakingManual) return
@@ -202,6 +224,7 @@ class NativeAudioEngine(
             return
         }
         if (bytes.isEmpty()) return
+        notePlaybackScheduled(bytes.size)
         if (!playbackQueue.offer(bytes)) {
             playbackQueue.poll()
             playbackQueue.offer(bytes)
@@ -228,6 +251,7 @@ class NativeAudioEngine(
                 buf.putShort(sample.toShort())
             }
         }
+        notePlaybackScheduled(pcm.size)
         playbackQueue.offer(pcm)
     }
 
@@ -255,6 +279,7 @@ class NativeAudioEngine(
 
     fun flushPlayback() {
         playbackQueue.clear()
+        playbackEndsAtMs.set(0L)
         pauseTrackIdle()
     }
 
@@ -355,6 +380,7 @@ class NativeAudioEngine(
     fun stop() {
         if (!running.compareAndSet(true, false)) return
         playbackQueue.clear()
+        playbackEndsAtMs.set(0L)
 
         try { captureThread?.join(350) } catch (_: Throwable) {}
         try { playbackThread?.join(350) } catch (_: Throwable) {}
