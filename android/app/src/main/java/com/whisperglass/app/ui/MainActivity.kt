@@ -753,6 +753,7 @@ class MainActivity : AppCompatActivity() {
                     val (gateText, gateColor) = when {
                         st.wearerSpeaking -> "MANUEL SUSTURULDU" to getColor(R.color.wg_crimson)
                         st.wearerVoiceAutoBlocked -> "KENDİ SESİN (%${st.voiceSimilarityPct}) · SUSTURULDU" to getColor(R.color.wg_crimson)
+                        st.questionForWearerAlert -> "SANA SORU YÖNELTİLDİ!" to getColor(R.color.wg_amber)
                         st.isWhispering -> "İNGİLİZCE FISILDANIYOR" to getColor(R.color.wg_amber)
                         st.isRunning && st.gateOpen -> "KONUŞMA ALGILANDI" to getColor(R.color.wg_emerald)
                         st.isRunning -> "ETRAF DİNLENİYOR" to getColor(R.color.wg_text_secondary)

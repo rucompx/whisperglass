@@ -89,6 +89,35 @@ class WhisperForegroundService : Service() {
     private var liveClient: GeminiLiveClient? = null
     private var currentConfig: WhisperConfig = WhisperConfig()
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+    @Volatile private var questionAlertedThisTurn = false
+
+    private fun isDirectedQuestionCue(text: String): Boolean {
+        val lower = text.lowercase(Locale.ROOT)
+        return lower.contains("question for you") ||
+            lower.contains("sana soru") ||
+            lower.contains("asked you") ||
+            lower.contains("sana sordu")
+    }
+
+    @Suppress("DEPRECATION")
+    private fun triggerGentleHaptic() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as android.os.VibratorManager
+                vm.defaultVibrator.vibrate(
+                    android.os.VibrationEffect.createOneShot(65L, android.os.VibrationEffect.DEFAULT_AMPLITUDE)
+                )
+            } else {
+                val v = getSystemService(Context.VIBRATOR_SERVICE) as android.os.Vibrator
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    v.vibrate(android.os.VibrationEffect.createOneShot(65L, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+                } else {
+                    v.vibrate(65L)
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -195,6 +224,7 @@ class WhisperForegroundService : Service() {
                 audioEngine?.enqueuePcm24kBase64(b64)
             },
             onInputTranscript = { delta ->
+                WhisperStateBus.update { it.copy(questionForWearerAlert = false) }
                 WhisperStateBus.updateLastEntryOrAdd(
                     isWhisper = false,
                     label = "ORTAM",
@@ -209,12 +239,22 @@ class WhisperForegroundService : Service() {
                     delta = delta,
                     timestamp = nowStr()
                 )
-                refreshNotification(WhisperStateBus.state.value.latestWhisper)
+                val latest = WhisperStateBus.state.value.latestWhisper
+                if (!questionAlertedThisTurn && isDirectedQuestionCue(latest)) {
+                    questionAlertedThisTurn = true
+                    WhisperStateBus.update { it.copy(questionForWearerAlert = true) }
+                    audioEngine?.playQuestionChime()
+                    triggerGentleHaptic()
+                }
+                refreshNotification(latest)
             },
             onInterrupted = {
                 audioEngine?.flushPlayback()
+                questionAlertedThisTurn = false
             },
-            onTurnComplete = {},
+            onTurnComplete = {
+                questionAlertedThisTurn = false
+            },
             onLatencyMs = { ms ->
                 WhisperStateBus.update { it.copy(latencyMs = ms) }
             },

@@ -21,6 +21,7 @@ data class WhisperUiState(
     val gateOpen: Boolean = false,
     val voiceSimilarityPct: Int = 0,
     val wearerVoiceAutoBlocked: Boolean = false,
+    val questionForWearerAlert: Boolean = false,
     val isWhispering: Boolean = false,
     val wearerSpeaking: Boolean = false,
     val micMuted: Boolean = false,

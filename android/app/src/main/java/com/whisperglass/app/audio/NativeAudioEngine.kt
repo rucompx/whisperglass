@@ -324,6 +324,29 @@ class NativeAudioEngine(
         }
     }
 
+    /** Plays a gentle, subtle 130 ms dual-tone chime into the earpiece when a question is directed at the wearer */
+    fun playQuestionChime() {
+        if (!running.get() || wearerSpeakingManual) return
+        val noteSamples = (PLAYBACK_RATE * 0.065).toInt() // 65 ms per note
+        val totalSamples = noteSamples * 2
+        val pcm = ByteArray(totalSamples * 2)
+        val buf = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN)
+        val freqs = doubleArrayOf(587.33, 880.0) // Soft D5 -> A5 fifth interval
+        val amp = 0.16 // Gentle whisper-level chime
+
+        for (n in 0 until 2) {
+            val f = freqs[n]
+            for (i in 0 until noteSamples) {
+                val t = i.toDouble() / PLAYBACK_RATE
+                val env = kotlin.math.sin(Math.PI * i.toDouble() / noteSamples)
+                val sample = (kotlin.math.sin(2.0 * Math.PI * f * t) * env * amp * 32767.0).toInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                buf.putShort(sample.toShort())
+            }
+        }
+        playbackQueue.offer(pcm)
+    }
+
     private fun applySoftGain(pcm: ByteArray, gain: Float): ByteArray {
         if (gain >= 0.98f && gain <= 1.02f) return pcm
         val out = ByteArray(pcm.size)
