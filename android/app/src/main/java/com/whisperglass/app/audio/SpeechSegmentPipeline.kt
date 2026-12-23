@@ -59,15 +59,18 @@ class SpeechSegmentPipeline(
         private const val SAMPLE_RATE = 16000
         private const val FRAME_SAMPLES = SileroVadEngine.FRAME_SAMPLES // 512 = 32 ms
         private const val PRE_ROLL_FRAMES = 8 // 256 ms pre-roll for Gemini only
+        private const val OVERLAP_CARRY_FRAMES = 12 // 384 ms overlap carry-over on forced monologue split
         private const val SPEECH_START_PROB_QUIET = 0.40f
         private const val SPEECH_START_PROB_NOISY = 0.52f // Stricter start bar in loud music/cafe!
         private const val SPEECH_KEEP_PROB = 0.28f
-        private const val END_SILENCE_FRAMES = 16 // 512 ms patience for regional dialect cadence
-        private const val MIN_SPEECH_FRAMES = 12 // 384 ms minimum real speech (filters short music hits)
-        private const val MAX_SEGMENT_FRAMES = 128 // 4.1 s max chunk before streaming split
+        private const val END_SILENCE_FRAMES = 17 // 544 ms full sentence pause
+        private const val CLAUSE_PAUSE_FRAMES = 5 // 160 ms natural breath/clause pause after soft limit
+        private const val MIN_SPEECH_FRAMES = 12 // 384 ms minimum real speech
+        private const val SOFT_CLAUSE_FRAMES = 172 // 5.5 s — keep full Turkish SOV sentences intact!
+        private const val HARD_MAX_FRAMES = 328 // 10.5 s max non-stop monologue before clean overlap split
         private const val NEAR_DB_THRESHOLD = -30 // >= -30 dB = NEAR (Priority 1), < -30 dB = FAR (Priority 2)
         private const val MAX_QUEUE_SIZE = 10
-        private const val STALE_FAR_MS = 18_000L
+        private const val STALE_FAR_MS = 22_000L
         private const val WEARER_STICKY_WINDOW_MS = 3500L
     }
 
@@ -95,8 +98,8 @@ class SpeechSegmentPipeline(
 
     // Segmentation state (accessed exclusively on capture thread)
     private val preRoll = ArrayDeque<FloatArray>(PRE_ROLL_FRAMES + 1)
-    private val fullFrames = ArrayList<FloatArray>(160)
-    private val speechOnlyFrames = ArrayList<FloatArray>(140)
+    private val fullFrames = ArrayList<FloatArray>(350)
+    private val speechOnlyFrames = ArrayList<FloatArray>(320)
     private var inSpeech = false
     private var silenceRun = 0
     private var speechFramesCount = 0
@@ -188,7 +191,6 @@ class SpeechSegmentPipeline(
         // 3. Adaptive Ambient Music Floor + Silero VAD v5 inference (<1 ms)
         val vadProb = vad.processFrame(cleanFrame)
         if (!inSpeech && vadProb < 0.25f) {
-            // Smoothly track ambient background level (faster down, gentle up)
             val alpha = if (rawDb < ambientFloorDb) 0.08f else 0.025f
             ambientFloorDb = ambientFloorDb * (1f - alpha) + rawDb * alpha
         }
@@ -230,21 +232,41 @@ class SpeechSegmentPipeline(
                 silenceRun++
             }
 
-            val shouldEnd = silenceRun >= END_SILENCE_FRAMES
-            val hitMaxChunk = fullFrames.size >= MAX_SEGMENT_FRAMES
-            if (shouldEnd || hitMaxChunk) {
+            // Smart Turkish SOV Clause Endpointing:
+            // 1) Natural sentence end (544 ms silence)
+            // 2) After 5.5 s, split cleanly at the first natural 160 ms breath/clause pause
+            // 3) Hard cap at 10.5 s non-stop monologue -> carry 384 ms overlap so no word is cut in half!
+            val naturalEnd = silenceRun >= END_SILENCE_FRAMES
+            val smartClauseSplit = fullFrames.size >= SOFT_CLAUSE_FRAMES && silenceRun >= CLAUSE_PAUSE_FRAMES
+            val hardMonologueSplit = fullFrames.size >= HARD_MAX_FRAMES
+
+            if (naturalEnd || smartClauseSplit || hardMonologueSplit) {
                 val fullSnapshot = ArrayList(fullFrames)
                 val speechSnapshot = ArrayList(speechOnlyFrames)
                 val meanRawDb = if (speechFramesCount > 0) (rawSpeechDbSum / speechFramesCount).toInt() else -45
                 val validSpeechFrames = speechFramesCount
+
+                // On forced non-stop split, carry 384 ms of tail overlap into the next chunk
+                val carryTail = if (hardMonologueSplit && fullFrames.size > OVERLAP_CARRY_FRAMES) {
+                    ArrayList(fullFrames.subList(fullFrames.size - OVERLAP_CARRY_FRAMES, fullFrames.size))
+                } else {
+                    null
+                }
 
                 fullFrames.clear()
                 speechOnlyFrames.clear()
                 silenceRun = 0
                 speechFramesCount = 0
                 rawSpeechDbSum = 0.0
-                if (shouldEnd) {
+
+                if (naturalEnd || smartClauseSplit) {
                     inSpeech = false
+                } else if (carryTail != null) {
+                    // Stay inSpeech = true and seed next chunk with overlap context
+                    fullFrames.addAll(carryTail)
+                    speechOnlyFrames.addAll(carryTail)
+                    speechFramesCount = carryTail.size
+                    rawSpeechDbSum = meanRawDb.toDouble() * carryTail.size
                 }
 
                 if (validSpeechFrames >= MIN_SPEECH_FRAMES) {

@@ -112,6 +112,7 @@ object PromptEngine {
         """.trimIndent()
 
         val dialectAndMusicRules = """
+            - LONG TURKISH SPEECHES (SOV WORD ORDER): Listen to the ENTIRE clip before translating — Turkish verbs, negations (-me/-ma), and question particles (mi/mı) appear at the very END. Translate every clause completely into one smooth, natural English thought without dropping the beginning or end.
             - REGIONAL TURKISH ACCENTS, DIALECTS & FAST STREET SPEECH (ŞİVE): Speakers may have strong regional accents (Black Sea/Karadeniz, Eastern/Southeastern Anatolian, Aegean, Central Anatolian, Cypriot, fast slurred colloquial Turkish with dropped/shifted endings like "geliyom", "napıyon", "gardaş", "habu", "gari", "bi dakka", "ne ediyon", "he/hee"). Even when audio is distant, reverberant, or heavily accented, carefully infer the speaker's TRUE intended meaning and translate into clear, natural everyday English.
             - BACKGROUND MUSIC, SINGING & TV FILTER: If the clip is mainly music, singing/song lyrics, radio/TV commercials, or unintelligible noise (NOT a live person talking), respond with ONLY the single word: SKIP. Never translate song lyrics or invent speech out of noise.
         """.trimIndent()

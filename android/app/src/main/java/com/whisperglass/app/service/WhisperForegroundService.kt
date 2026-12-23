@@ -519,14 +519,17 @@ class WhisperForegroundService : Service() {
                     continue
                 }
 
+                // Dynamic safety timeouts so long 6-10.5s speeches finish translating & playing completely!
+                val turnTimeoutMs = maxOf(12_000L, item.durationMs * 2L + 7000L)
                 try {
-                    latch.await(9000L, TimeUnit.MILLISECONDS)
+                    latch.await(turnTimeoutMs, TimeUnit.MILLISECONDS)
                 } catch (_: InterruptedException) {
                     break
                 }
                 turnDoneLatch = null
 
-                val drainDeadline = SystemClock.elapsedRealtime() + 5000L
+                val drainTimeoutMs = maxOf(10_000L, item.durationMs * 2L + 4000L)
+                val drainDeadline = SystemClock.elapsedRealtime() + drainTimeoutMs
                 while (sessionActive.get() &&
                     audioEngine?.isPlaybackBusy() == true &&
                     !WhisperStateBus.state.value.wearerSpeaking &&

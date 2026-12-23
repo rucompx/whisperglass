@@ -158,13 +158,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun showWhatsNewDialog() {
         val message = """
-            • Strict Translator-Only Lock (No AI Replies!) — Low-temperature (0.2) decoding, concrete question-translation rules, and an AI-reply blocker ensure Turkish questions are ALWAYS translated — never answered as an AI assistant.
+            • Smart Long-Speech Translation (Turkish SOV) — Keeps long Turkish sentences completely intact up to 5.5–10.5s (splitting only on natural 160ms breaths or with 384ms overlap) so the final verb & meaning are never chopped!
 
-            • On-Device Neural Music & Cafe Noise Filter (GTCRN) — Strips background music and restaurant noise by ~18 dB in real time BEFORE speech detection.
+            • Strict Translator-Only Lock — Never answers Turkish questions as an AI assistant; translates the question itself cleanly.
 
-            • Distant Voice Clarity Boost — Preserves 97%+ of quiet distant voices and lifts 2–4 kHz consonant clarity so far speakers sound crisp.
+            • On-Device Neural Music & Cafe Filter (GTCRN) — Strips background music/noise by ~18 dB while keeping 97%+ of distant quiet voices.
 
-            • Regional Turkish Dialects & Accents (Şive) — Understands fast, colloquial, and regional Turkish accents and mutes background song lyrics / TV ads.
+            • Regional Turkish Dialects (Şive) + Dynamic Long-Turn Playback — Full translations finish speaking without cutting off.
         """.trimIndent()
 
         AlertDialog.Builder(this)
