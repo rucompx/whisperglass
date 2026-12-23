@@ -233,6 +233,44 @@
                     android:progress="0"
                     android:progressBackgroundTint="@color/wg_border"
                     android:progressTint="@color/wg_emerald" />
+
+                <!-- Compact Live Pipeline Pills: Distance + Queue + Sleep Guard -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tvDistancePill"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:text="MESAFE: --"
+                        android:textColor="@color/wg_text_muted"
+                        android:textSize="10.5sp" />
+
+                    <TextView
+                        android:id="@+id/tvQueuePill"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="1"
+                        android:fontFamily="monospace"
+                        android:text="KUYRUK: 0"
+                        android:textColor="@color/wg_text_muted"
+                        android:textSize="10.5sp" />
+
+                    <TextView
+                        android:id="@+id/tvSleepPill"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:text="UYKU KORUMASI: HAZIR"
+                        android:textColor="@color/wg_text_muted"
+                        android:textSize="10.5sp" />
+                </LinearLayout>
             </LinearLayout>
 
             <!-- GIANT ONE-TAP START / STOP BUTTON -->
@@ -262,7 +300,7 @@
                     android:layout_height="46dp"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
-                    android:text="Sesimi Tanıt (2 sn)"
+                    android:text="Sesimi Tanıt (3 sn)"
                     android:textColor="@color/wg_amber"
                     android:textSize="12.5sp"
                     app:cornerRadius="10dp"
@@ -281,7 +319,7 @@
                     app:strokeColor="@color/wg_border" />
             </LinearLayout>
 
-            <!-- INLINE 2-SECOND VOICE ENROLLMENT PROGRESS (Only shown while recording) -->
+            <!-- INLINE 3-SECOND NEURAL VOICE ENROLLMENT PROGRESS (Only shown while recording) -->
             <LinearLayout
                 android:id="@+id/layoutEnrollProgress"
                 android:layout_width="match_parent"
@@ -293,9 +331,10 @@
                 android:visibility="gone">
 
                 <TextView
+                    android:id="@+id/tvEnrollHint"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Sadece 2 saniye konuşun: &quot;Merhaba, benim sesim bu.&quot;"
+                    android:text="Normal sesle 3 saniye konuşun: &quot;Merhaba, bu benim sesim. Kendi söylediklerimi çevirme.&quot;"
                     android:textColor="@color/wg_text_primary"
                     android:textSize="13sp" />
 
@@ -589,7 +628,7 @@
                 android:max="40"
                 android:progress="10" />
 
-            <!-- Own-Voice Threshold Slider -->
+            <!-- Own-Voice Neural Threshold Slider (40% .. 75%, default 54%) -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -601,7 +640,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Kendi Sesim Eşleşme Eşiği"
+                    android:text="Nöral Ses Eşleşme Eşiği (CAM++ · İdeal %54)"
                     android:textColor="@color/wg_text_secondary"
                     android:textSize="12sp" />
 
@@ -610,7 +649,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="monospace"
-                    android:text="%82"
+                    android:text="%54"
                     android:textColor="@color/wg_text_primary"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -619,8 +658,8 @@
                 android:id="@+id/sbVoiceThreshold"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:max="30"
-                android:progress="17" />
+                android:max="35"
+                android:progress="14" />
 
             <!-- Clean Switches -->
             <com.google.android.material.switchmaterial.SwitchMaterial

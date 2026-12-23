@@ -11,8 +11,12 @@ android {
         applicationId = "com.whisperglass.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.5.0"
+        versionCode = 9
+        versionName = "2.0.0"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     signingConfigs {
@@ -58,6 +62,10 @@ android {
     buildFeatures {
         viewBinding = true
     }
+
+    androidResources {
+        noCompress += "onnx"
+    }
 }
 
 dependencies {
@@ -67,7 +75,10 @@ dependencies {
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
 
-    // CameraX for live POV camera context & gaze detection
+    // On-device Neural VAD (Silero) + Neural Speaker Verification (WeSpeaker CAM++ INT8)
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
+
+    // CameraX for optional POV gaze detection
     val cameraxVersion = "1.3.4"
     implementation("androidx.camera:camera-core:$cameraxVersion")
     implementation("androidx.camera:camera-camera2:$cameraxVersion")

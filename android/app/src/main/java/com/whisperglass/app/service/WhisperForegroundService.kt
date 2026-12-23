@@ -10,15 +10,30 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Base64
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.whisperglass.app.R
 import com.whisperglass.app.audio.NativeAudioEngine
-import com.whisperglass.app.audio.WearerVoiceMatcher
+import com.whisperglass.app.audio.NeuralSpeakerVerifier
+import com.whisperglass.app.audio.SileroVadEngine
+import com.whisperglass.app.audio.SpeechSegmentPipeline
 import com.whisperglass.app.config.ConfigStore
 import com.whisperglass.app.config.WhisperConfig
 import com.whisperglass.app.network.GeminiLiveClient
@@ -26,6 +41,10 @@ import com.whisperglass.app.ui.MainActivity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class WhisperForegroundService : Service() {
 
@@ -83,13 +102,37 @@ class WhisperForegroundService : Service() {
         }
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val initExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "WhisperServiceInit")
+    }
+
+    // Sleep / Doze survival handles
     private var wakeLock: PowerManager.WakeLock? = null
-    private var voiceMatcher: WearerVoiceMatcher? = null
-    private var audioEngine: NativeAudioEngine? = null
-    private var liveClient: GeminiLiveClient? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var mediaSession: MediaSession? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var activeNetworkId: Long = -1L
+
+    // Neural audio pipeline & Gemini live client
+    @Volatile private var sileroVad: SileroVadEngine? = null
+    @Volatile private var neuralVerifier: NeuralSpeakerVerifier? = null
+    @Volatile private var pipeline: SpeechSegmentPipeline? = null
+    @Volatile private var audioEngine: NativeAudioEngine? = null
+    @Volatile private var liveClient: GeminiLiveClient? = null
+    private var consumerThread: Thread? = null
+    private val sessionActive = AtomicBoolean(false)
+    @Volatile private var turnDoneLatch: CountDownLatch? = null
+
     private var currentConfig: WhisperConfig = WhisperConfig()
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
     @Volatile private var questionAlertedThisTurn = false
+    @Volatile private var lastMeterUiUpdateMs = 0L
+
+    private val clearWearerBlockedRunnable = Runnable {
+        WhisperStateBus.update { it.copy(wearerVoiceAutoBlocked = false) }
+    }
 
     private fun isDirectedQuestionCue(text: String): Boolean {
         val lower = text.lowercase(Locale.ROOT)
@@ -122,7 +165,6 @@ class WhisperForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         activeInstance = this
-        voiceMatcher = WearerVoiceMatcher(this)
         ensureNotificationChannel()
     }
 
@@ -136,7 +178,10 @@ class WhisperForegroundService : Service() {
             ACTION_TOGGLE_WEARER_SPEAKING -> {
                 val next = !WhisperStateBus.state.value.wearerSpeaking
                 audioEngine?.wearerSpeakingManual = next
-                if (next) audioEngine?.flushPlayback()
+                if (next) {
+                    audioEngine?.flushPlayback()
+                    pipeline?.resetSegmentation()
+                }
                 WhisperStateBus.update { it.copy(wearerSpeaking = next) }
                 refreshNotification()
                 return START_STICKY
@@ -144,6 +189,7 @@ class WhisperForegroundService : Service() {
             ACTION_TOGGLE_MIC_MUTE -> {
                 val next = !WhisperStateBus.state.value.micMuted
                 audioEngine?.micMuted = next
+                if (next) pipeline?.resetSegmentation()
                 WhisperStateBus.update { it.copy(micMuted = next) }
                 refreshNotification()
                 return START_STICKY
@@ -151,9 +197,9 @@ class WhisperForegroundService : Service() {
             ACTION_UPDATE_TUNING -> {
                 val cfg = ConfigStore.load(this)
                 currentConfig = cfg
-                audioEngine?.noiseGateDb = cfg.noiseGateDb
-                audioEngine?.voiceIdEnabled = cfg.voiceIdEnabled
-                audioEngine?.voiceMatchThreshold = cfg.voiceMatchThreshold
+                pipeline?.minSpeechDb = cfg.noiseGateDb
+                pipeline?.voiceIdEnabled = cfg.voiceIdEnabled
+                pipeline?.voiceMatchThreshold = cfg.voiceMatchThreshold
                 audioEngine?.updateVolume(cfg.whisperVolume)
                 return START_STICKY
             }
@@ -181,134 +227,246 @@ class WhisperForegroundService : Service() {
             return
         }
 
-        // Reload enrolled voice profile from disk in case user just enrolled
-        val matcher = WearerVoiceMatcher(this)
-        voiceMatcher = matcher
-
+        // Foreground + sleep survival locks MUST happen immediately on main thread
         startForegroundSafe(cfg)
-        acquireWakeLock()
+        acquireSleepProtectionLocks()
 
-        audioEngine?.stop()
-        liveClient?.disconnect()
+        // Tear down any previous session cleanly before initializing new ONNX pipeline
+        teardownPipelineAndNetwork()
+        sessionActive.set(true)
 
         WhisperStateBus.update {
             it.copy(
                 isRunning = true,
                 connectionState = "connecting",
-                statusDetail = "${cfg.model} bağlanıyor...",
+                statusDetail = "Nöral ses motoru yükleniyor...",
                 wearerSpeaking = false,
                 micMuted = false,
                 wearerVoiceAutoBlocked = false,
                 voiceSimilarityPct = 0,
+                queueDepth = 0,
+                lastDistanceTag = "",
+                sleepProtectionActive = true,
                 framesSent = 0,
                 framesSkipped = 0
             )
         }
 
-        liveClient = GeminiLiveClient(
-            onState = { st, detail ->
+        initExecutor.execute {
+            if (!sessionActive.get()) return@execute
+            try {
+                val vad = SileroVadEngine(this@WhisperForegroundService)
+                val verifier = NeuralSpeakerVerifier(this@WhisperForegroundService)
+                sileroVad = vad
+                neuralVerifier = verifier
+
+                val tplCount = verifier.templateCount()
+                WhisperStateBus.update { it.copy(enrolledTemplates = tplCount) }
+
+                val segPipeline = SpeechSegmentPipeline(
+                    vad = vad,
+                    speakerVerifier = verifier,
+                    onVadMeter = { db, prob, inSpeech ->
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastMeterUiUpdateMs >= 80L) {
+                            lastMeterUiUpdateMs = now
+                            WhisperStateBus.update {
+                                it.copy(
+                                    rmsDb = db,
+                                    vadProb = prob,
+                                    gateOpen = inSpeech
+                                )
+                            }
+                        }
+                    },
+                    onSpeakerChecked = { isWearer, simPct, isNear ->
+                        val distTag = if (isNear) "YAKIN" else "UZAK"
+                        WhisperStateBus.update {
+                            it.copy(
+                                voiceSimilarityPct = simPct,
+                                wearerVoiceAutoBlocked = isWearer,
+                                lastDistanceTag = distTag
+                            )
+                        }
+                        if (isWearer) {
+                            mainHandler.removeCallbacks(clearWearerBlockedRunnable)
+                            mainHandler.postDelayed(clearWearerBlockedRunnable, 2200L)
+                            WhisperStateBus.addLog("[${nowStr()}] Kendi sesin engellendi (CAM++ %$simPct)")
+                        }
+                    },
+                    onQueueDepthChanged = { depth ->
+                        WhisperStateBus.update { it.copy(queueDepth = depth) }
+                        if (depth > 0) refreshNotification()
+                    }
+                ).apply {
+                    voiceIdEnabled = cfg.voiceIdEnabled
+                    voiceMatchThreshold = cfg.voiceMatchThreshold
+                    minSpeechDb = cfg.noiseGateDb
+                }
+                pipeline = segPipeline
+
+                val client = GeminiLiveClient(
+                    onState = { st, detail ->
+                        WhisperStateBus.update {
+                            it.copy(
+                                connectionState = st,
+                                statusDetail = detail,
+                                isRunning = st != "error" && st != "idle"
+                            )
+                        }
+                        refreshNotification(detail)
+                        if (st == "error") {
+                            mainHandler.post {
+                                stopSession()
+                                stopSelf()
+                            }
+                        }
+                    },
+                    onAudioPcm24k = { b64 ->
+                        audioEngine?.enqueuePcm24kBase64(b64)
+                    },
+                    onInputTranscript = { delta ->
+                        WhisperStateBus.update { it.copy(questionForWearerAlert = false) }
+                        val dist = WhisperStateBus.state.value.lastDistanceTag
+                        val label = if (dist.isNotEmpty()) "ORTAM ($dist)" else "ORTAM"
+                        WhisperStateBus.updateLastEntryOrAdd(
+                            isWhisper = false,
+                            label = label,
+                            delta = delta,
+                            timestamp = nowStr()
+                        )
+                    },
+                    onOutputTranscript = { delta ->
+                        WhisperStateBus.updateLastEntryOrAdd(
+                            isWhisper = true,
+                            label = "KULAK FISILTISI",
+                            delta = delta,
+                            timestamp = nowStr()
+                        )
+                        val latest = WhisperStateBus.state.value.latestWhisper
+                        if (!questionAlertedThisTurn && isDirectedQuestionCue(latest)) {
+                            questionAlertedThisTurn = true
+                            WhisperStateBus.update { it.copy(questionForWearerAlert = true) }
+                            audioEngine?.playQuestionChime()
+                            triggerGentleHaptic()
+                        }
+                        refreshNotification(latest)
+                    },
+                    onInterrupted = {
+                        audioEngine?.flushPlayback()
+                        questionAlertedThisTurn = false
+                    },
+                    onTurnComplete = {
+                        questionAlertedThisTurn = false
+                        turnDoneLatch?.countDown()
+                    },
+                    onLatencyMs = { ms ->
+                        WhisperStateBus.update { it.copy(latencyMs = ms) }
+                    },
+                    onLog = { msg ->
+                        WhisperStateBus.addLog("[${nowStr()}] $msg")
+                    }
+                )
+                liveClient = client
+
+                val engine = NativeAudioEngine(
+                    context = this@WhisperForegroundService,
+                    onFrame512 = { frame ->
+                        segPipeline.feedFrame512(frame)
+                    },
+                    onPlaybackActive = { active ->
+                        WhisperStateBus.update { it.copy(isWhispering = active) }
+                    }
+                ).apply {
+                    whisperVolume = cfg.whisperVolume
+                }
+                audioEngine = engine
+
+                if (!sessionActive.get()) {
+                    teardownPipelineAndNetwork()
+                    return@execute
+                }
+
+                segPipeline.start()
+                engine.start(cfg.useBluetoothSco)
+                client.connect(cfg, enrolledVoiceActive = verifier.hasProfile())
+                startQueueConsumerThread()
+
+                WhisperStateBus.addLog(
+                    "[${nowStr()}] v2.0.0 Nöral motor başlatıldı (Silero VAD + CAM++ ${tplCount}/3 profil · Uyku Korumalı)."
+                )
+            } catch (t: Throwable) {
+                WhisperStateBus.addLog("[${nowStr()}] Başlatma hatası: ${t.message}")
                 WhisperStateBus.update {
                     it.copy(
-                        connectionState = st,
-                        statusDetail = detail,
-                        isRunning = st != "error" && st != "idle"
+                        isRunning = false,
+                        connectionState = "error",
+                        statusDetail = "Motor hatası: ${t.message}"
                     )
                 }
-                refreshNotification(detail)
-                if (st == "error") {
+                mainHandler.post {
                     stopSession()
                     stopSelf()
                 }
-            },
-            onAudioPcm24k = { b64 ->
-                audioEngine?.enqueuePcm24kBase64(b64)
-            },
-            onInputTranscript = { delta ->
-                WhisperStateBus.update { it.copy(questionForWearerAlert = false) }
-                WhisperStateBus.updateLastEntryOrAdd(
-                    isWhisper = false,
-                    label = "ORTAM",
-                    delta = delta,
-                    timestamp = nowStr()
-                )
-            },
-            onOutputTranscript = { delta ->
-                WhisperStateBus.updateLastEntryOrAdd(
-                    isWhisper = true,
-                    label = "KULAK FISILTISI",
-                    delta = delta,
-                    timestamp = nowStr()
-                )
-                val latest = WhisperStateBus.state.value.latestWhisper
-                if (!questionAlertedThisTurn && isDirectedQuestionCue(latest)) {
-                    questionAlertedThisTurn = true
-                    WhisperStateBus.update { it.copy(questionForWearerAlert = true) }
-                    audioEngine?.playQuestionChime()
-                    triggerGentleHaptic()
-                }
-                refreshNotification(latest)
-            },
-            onInterrupted = {
-                audioEngine?.flushPlayback()
-                questionAlertedThisTurn = false
-            },
-            onTurnComplete = {
-                questionAlertedThisTurn = false
-            },
-            onLatencyMs = { ms ->
-                WhisperStateBus.update { it.copy(latencyMs = ms) }
-            },
-            onLog = { msg ->
-                WhisperStateBus.addLog("[${nowStr()}] $msg")
             }
-        )
-
-        audioEngine = NativeAudioEngine(
-            context = this,
-            voiceMatcher = matcher,
-            onPcmChunk = { b64, gateOpen ->
-                liveClient?.sendAudioPcm16k(b64, gateOpen)
-            },
-            onMeter = { db, gateOpen, simPct, wearerBlocked ->
-                WhisperStateBus.update {
-                    it.copy(
-                        rmsDb = db,
-                        gateOpen = gateOpen,
-                        voiceSimilarityPct = simPct,
-                        wearerVoiceAutoBlocked = wearerBlocked
-                    )
-                }
-            },
-            onPlaybackActive = { active ->
-                WhisperStateBus.update { it.copy(isWhispering = active) }
-            }
-        ).apply {
-            noiseGateDb = cfg.noiseGateDb
-            whisperVolume = cfg.whisperVolume
-            voiceIdEnabled = cfg.voiceIdEnabled
-            voiceMatchThreshold = cfg.voiceMatchThreshold
-        }
-
-        try {
-            audioEngine?.start(cfg.useBluetoothSco)
-            liveClient?.connect(cfg, enrolledVoiceWavBase64 = null)
-            WhisperStateBus.addLog("[${nowStr()}] Sürekli aktif servis başlatıldı (Ses izi: ${matcher.hasProfile()}).")
-        } catch (t: Throwable) {
-            WhisperStateBus.addLog("[${nowStr()}] Ses başlatma hatası: ${t.message}")
-            WhisperStateBus.update {
-                it.copy(
-                    isRunning = false,
-                    connectionState = "error",
-                    statusDetail = "Mikrofon hatası: ${t.message}"
-                )
-            }
-            stopSession()
-            stopSelf()
         }
     }
 
+    /**
+     * Dedicated Priority Queue Consumer:
+     * Pulls verified speech utterances (NEAR Priority 1 jumps ahead of FAR Priority 2),
+     * sends one atomic manual turn to Gemini, waits cleanly for turn completion + earpiece drain,
+     * and moves immediately to the next queued sentence with ZERO mid-sentence cutoffs.
+     */
+    private fun startQueueConsumerThread() {
+        consumerThread = Thread({
+            while (sessionActive.get()) {
+                val client = liveClient
+                val segPipe = pipeline
+                if (client == null || segPipe == null || !client.isReady() || WhisperStateBus.state.value.wearerSpeaking) {
+                    try { Thread.sleep(100L) } catch (_: InterruptedException) { break }
+                    continue
+                }
+
+                val item = segPipe.pollNextUtterance(280L) ?: continue
+                if (!sessionActive.get()) break
+
+                val distTag = if (item.isNear) "YAKIN" else "UZAK"
+                WhisperStateBus.update { it.copy(lastDistanceTag = distTag) }
+
+                val latch = CountDownLatch(1)
+                turnDoneLatch = latch
+                questionAlertedThisTurn = false
+
+                val sent = client.sendUtteranceSegment(item.pcm16kBytes)
+                if (!sent) {
+                    turnDoneLatch = null
+                    continue
+                }
+
+                // Wait for Gemini to finish generating this translation turn (max 9s safety cap)
+                try {
+                    latch.await(9000L, TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                turnDoneLatch = null
+
+                // Let earpiece finish whispering cleanly before pulling next queued utterance
+                val drainDeadline = SystemClock.elapsedRealtime() + 5000L
+                while (sessionActive.get() &&
+                    audioEngine?.isPlaybackBusy() == true &&
+                    !WhisperStateBus.state.value.wearerSpeaking &&
+                    SystemClock.elapsedRealtime() < drainDeadline
+                ) {
+                    try { Thread.sleep(60L) } catch (_: InterruptedException) { break }
+                }
+            }
+        }, "WhisperQueueConsumer").apply { start() }
+    }
+
     private fun startForegroundSafe(cfg: WhisperConfig) {
-        val notification = buildNotification("Dinleniyor · ${cfg.mode.label}")
+        val notification = buildNotification("Uyku Korumalı Dinleme · ${cfg.mode.label}")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             var serviceType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
@@ -339,12 +497,35 @@ class WhisperForegroundService : Service() {
         WhisperStateBus.update { it.copy(framesSent = it.framesSent + 1) }
     }
 
-    private fun stopSession() {
+    private fun teardownPipelineAndNetwork() {
+        sessionActive.set(false)
+        turnDoneLatch?.countDown()
+        turnDoneLatch = null
+        mainHandler.removeCallbacks(clearWearerBlockedRunnable)
+
+        consumerThread?.interrupt()
+        try { consumerThread?.join(350) } catch (_: Throwable) {}
+        consumerThread = null
+
         liveClient?.disconnect()
         liveClient = null
+
         audioEngine?.stop()
         audioEngine = null
-        releaseWakeLock()
+
+        pipeline?.shutdown()
+        pipeline = null
+
+        try { sileroVad?.close() } catch (_: Throwable) {}
+        sileroVad = null
+
+        try { neuralVerifier?.close() } catch (_: Throwable) {}
+        neuralVerifier = null
+    }
+
+    private fun stopSession() {
+        teardownPipelineAndNetwork()
+        releaseSleepProtectionLocks()
         WhisperStateBus.update {
             it.copy(
                 isRunning = false,
@@ -354,27 +535,154 @@ class WhisperForegroundService : Service() {
                 wearerSpeaking = false,
                 wearerVoiceAutoBlocked = false,
                 voiceSimilarityPct = 0,
+                queueDepth = 0,
+                lastDistanceTag = "",
+                sleepProtectionActive = false,
                 rmsDb = -72,
+                vadProb = 0f,
                 gateOpen = false
             )
         }
     }
 
-    private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WhisperGlass::LiveAudioLock").apply {
-            setReferenceCounted(false)
-            acquire()
-        }
+    // ==================== SLEEP / DOZE SURVIVAL STACK ====================
+
+    @Suppress("DEPRECATION")
+    private fun acquireSleepProtectionLocks() {
+        // 1. CPU Partial WakeLock (keeps Silero VAD + CAM++ + AudioRecord running with screen locked)
+        try {
+            if (wakeLock?.isHeld != true) {
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WhisperGlass::CpuAudioLock").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }
+        } catch (_: Throwable) {}
+
+        // 2. Low-Latency WifiLock (stops Wi-Fi radio from sleeping during Doze)
+        try {
+            if (wifiLock?.isHeld != true) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm.createWifiLock(mode, "WhisperGlass::WifiLowLatencyLock").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }
+        } catch (_: Throwable) {}
+
+        // 3. Active MediaSession + AudioFocus (prevents Samsung/Xiaomi/Pixel OEMs from freezing audio in sleep)
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setWillPauseWhenDucked(false)
+                    .setOnAudioFocusChangeListener { }
+                    .build()
+                audioFocusRequest = req
+                am.requestAudioFocus(req)
+            } else {
+                am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+            }
+
+            if (mediaSession == null) {
+                mediaSession = MediaSession(this, "WhisperGlassLiveSession").apply {
+                    setPlaybackState(
+                        PlaybackState.Builder()
+                            .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP)
+                            .setState(PlaybackState.STATE_PLAYING, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1.0f)
+                            .build()
+                    )
+                    isActive = true
+                }
+            }
+        } catch (_: Throwable) {}
+
+        // 4. NetworkCallback for seamless Wi-Fi <-> 4G/5G handoff while locked
+        try {
+            if (networkCallback == null) {
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                val cb = object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        val netId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            network.networkHandle
+                        } else {
+                            network.hashCode().toLong()
+                        }
+                        val prev = activeNetworkId
+                        activeNetworkId = netId
+                        if (prev != -1L && prev != netId && sessionActive.get()) {
+                            liveClient?.forceReconnect("Ağ geçişi algılandı")
+                        }
+                    }
+
+                    override fun onLost(network: Network) {
+                        if (sessionActive.get()) {
+                            WhisperStateBus.addLog("[${nowStr()}] Ağ bağlantısı koptu, bekleniyor...")
+                        }
+                    }
+                }
+                networkCallback = cb
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    cm.registerDefaultNetworkCallback(cb)
+                } else {
+                    val req = NetworkRequest.Builder()
+                        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        .build()
+                    cm.registerNetworkCallback(req, cb)
+                }
+            }
+        } catch (_: Throwable) {}
     }
 
-    private fun releaseWakeLock() {
+    @Suppress("DEPRECATION")
+    private fun releaseSleepProtectionLocks() {
+        try {
+            networkCallback?.let { cb ->
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                cm.unregisterNetworkCallback(cb)
+            }
+        } catch (_: Throwable) {}
+        networkCallback = null
+        activeNetworkId = -1L
+
+        try {
+            mediaSession?.isActive = false
+            mediaSession?.release()
+        } catch (_: Throwable) {}
+        mediaSession = null
+
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+            }
+        } catch (_: Throwable) {}
+        audioFocusRequest = null
+
+        try {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        } catch (_: Throwable) {}
+        wifiLock = null
+
         try {
             if (wakeLock?.isHeld == true) wakeLock?.release()
         } catch (_: Throwable) {}
         wakeLock = null
     }
+
+    // ==================== PERSISTENT NOTIFICATION ====================
 
     private fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -384,7 +692,7 @@ class WhisperForegroundService : Service() {
                 "WhisperGlass Canlı Fısıltı Servisi",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Ekran kapalıyken bile canlı çeviri ve kulak arkası fısıltıyı aktif tutar."
+                description = "Ekran kapalıyken ve uyku modundayken canlı çeviri ve kulak arkası fısıltıyı aktif tutar."
                 setShowBadge(false)
             }
             nm.createNotificationChannel(channel)
@@ -419,12 +727,17 @@ class WhisperForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val speaking = WhisperStateBus.state.value.wearerSpeaking
-        val speakLabel = if (speaking) "Dinlemeye Dön" else "Ben Konuşuyorum"
+        val st = WhisperStateBus.state.value
+        val speakLabel = if (st.wearerSpeaking) "Dinlemeye Dön" else "Ben Konuşuyorum"
+        val title = if (st.queueDepth > 0) {
+            "WhisperGlass · Uyku Korumalı · Kuyruk: ${st.queueDepth}"
+        } else {
+            "WhisperGlass · Uyku Korumalı"
+        }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_whisper_notif)
-            .setContentTitle("WhisperGlass Sürekli Aktif")
+            .setContentTitle(title)
             .setContentText(subtitle)
             .setStyle(NotificationCompat.BigTextStyle().bigText(subtitle))
             .setOngoing(true)
@@ -451,6 +764,7 @@ class WhisperForegroundService : Service() {
 
     override fun onDestroy() {
         stopSession()
+        initExecutor.shutdownNow()
         if (activeInstance === this) activeInstance = null
         super.onDestroy()
     }
