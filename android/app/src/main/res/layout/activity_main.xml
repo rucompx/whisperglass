@@ -170,7 +170,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
                         android:gravity="center"
-                        android:text="Başlat'a bastığınızda arka kamera göz teması ve metinleri tarar; ekran kapansa bile sesli fısıltı kesilmez."
+                        android:text="Kamera yalnızca konuşanın size bakıp bakmadığını (göz teması) tarar; görüntü çevirisi yapmaz. Ekran kapansa bile fısıltı kesilmez."
                         android:textColor="@color/wg_text_secondary"
                         android:textSize="12sp" />
                 </LinearLayout>
@@ -290,23 +290,10 @@
                     android:layout_width="0dp"
                     android:layout_height="46dp"
                     android:layout_marginEnd="6dp"
-                    android:layout_weight="1.2"
+                    android:layout_weight="1.4"
                     android:text="Ben Konuşuyorum"
                     android:textColor="@color/wg_text_primary"
-                    android:textSize="12sp"
-                    app:cornerRadius="10dp"
-                    app:strokeColor="@color/wg_border" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnSnapTranslate"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
-                    android:layout_width="0dp"
-                    android:layout_height="46dp"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1"
-                    android:text="Bunu Çevir"
-                    android:textColor="@color/wg_text_primary"
-                    android:textSize="12sp"
+                    android:textSize="12.5sp"
                     app:cornerRadius="10dp"
                     app:strokeColor="@color/wg_border" />
 
@@ -315,10 +302,10 @@
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="0dp"
                     android:layout_height="46dp"
-                    android:layout_weight="0.8"
-                    android:text="Mik"
+                    android:layout_weight="1"
+                    android:text="Mikrofon"
                     android:textColor="@color/wg_text_primary"
-                    android:textSize="12sp"
+                    android:textSize="12.5sp"
                     app:cornerRadius="10dp"
                     app:strokeColor="@color/wg_border" />
             </LinearLayout>
@@ -359,13 +346,6 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="Sadece Bana Sorulursa" />
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/chipModeVisual"
-                    style="@style/Widget.Material3.Chip.Filter"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Görsel Rehber" />
             </com.google.android.material.chip.ChipGroup>
         </HorizontalScrollView>
 
@@ -736,7 +716,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:checked="true"
-                android:text="Kamera Göz Teması &amp; Metin Taraması (POV)"
+                android:text="Kamera ile Göz Teması Taraması (Sadece 'Bana mı Soruldu?' için)"
                 android:textColor="@color/wg_text_primary"
                 android:textSize="13sp" />
 

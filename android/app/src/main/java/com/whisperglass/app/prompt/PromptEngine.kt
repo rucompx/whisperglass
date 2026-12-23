@@ -118,16 +118,10 @@ object PromptEngine {
                 2. Yalnızca doğrudan KULLANICIYA soru sorulduğunda, fikri istendiğinde veya adıyla/göz temasıyla hitap edildiğinde devreye gir.
                 3. Soru yabancı dildeyse 4-8 kelimelik ${config.nativeLang} özet + direkt söylenecek 1 kısa cevap ($replyLangHint).
             """.trimIndent()
-
-            WhisperMode.VISUAL_GUIDE -> """
-                ÇALIŞMA MODU: GÖRSEL + SESLİ REHBER
-                1. Kameradaki metinleri (menü, tabela, slayt, ekran) sesle birlikte değerlendir.
-                2. Kullanıcıya soru sorulursa hem sesi hem kameradaki görseli kullanarak anında 1 cümlelik yanıt fısılda.
-            """.trimIndent()
         }
 
         val visualBlock = if (config.cameraEnabled) {
-            "GÖRSEL TARAMA AKTİF: Kameraya doğrudan bakan veya nesne/menü gösteren kişi güçlü hitap sinyalidir. Birbirine bakan başka kişilerde SUS."
+            "GÖRSEL YÖNELİM TARAMASI (SADECE GÖZ TEMASI): Kamerayı YALNIZCA konuşan kişinin kullanıcıya mı yoksa başka birine mi baktığını anlamak için kullan. Kameradaki yazıları, ekranları, tabelaları veya nesneleri ASLA okuma, anlatma ve çevirme. Sadece konuşma sesini işle; birbirine bakan başka kişilerde SUS."
         } else {
             "SADECE SES MODU: Yönelimi ses yakınlığı, 2. şahıs hitabı, isim ve soru sonrası bekleyici sessizlikten çıkar."
         }

@@ -5,8 +5,7 @@ import android.content.Context
 enum class WhisperMode(val id: String, val label: String, val shortLabel: String) {
     PROMPTER("prompter", "Kulak Arkası Prompter", "PROMPTER"),
     TRANSLATE("translate", "Simültane Çeviri", "ÇEVİRİ"),
-    STRICT_GATE("strict_gate", "Sadece Bana Sorulursa", "SIKI FİLTRE"),
-    VISUAL_GUIDE("visual_guide", "Görsel + Sesli Rehber", "GÖRSEL");
+    STRICT_GATE("strict_gate", "Sadece Bana Sorulursa", "SIKI FİLTRE");
 
     companion object {
         fun fromId(id: String?): WhisperMode = entries.firstOrNull { it.id == id } ?: PROMPTER
@@ -40,7 +39,7 @@ data class WhisperConfig(
     val noiseGateDb: Int = -46,
     val whisperVolume: Float = 0.85f,
     val cameraEnabled: Boolean = true,
-    val cameraFps: Float = 1.0f,
+    val cameraFps: Float = 0.5f,
     val useBluetoothSco: Boolean = false
 )
 

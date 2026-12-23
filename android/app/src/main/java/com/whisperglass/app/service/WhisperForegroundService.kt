@@ -50,10 +50,6 @@ class WhisperForegroundService : Service() {
             activeInstance?.pushCameraFrame(jpegBytes)
         }
 
-        fun snapAndTranslate(jpegBytes: ByteArray?) {
-            activeInstance?.triggerSnapTranslate(jpegBytes)
-        }
-
         fun start(context: Context) {
             val intent = Intent(context, WhisperForegroundService::class.java).apply {
                 action = ACTION_START
@@ -297,18 +293,6 @@ class WhisperForegroundService : Service() {
         val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
         liveClient?.sendVideoFrameJpeg(b64)
         WhisperStateBus.update { it.copy(framesSent = it.framesSent + 1) }
-    }
-
-    private fun triggerSnapTranslate(jpegBytes: ByteArray?) {
-        if (!WhisperStateBus.state.value.isRunning) return
-        if (jpegBytes != null) {
-            pushCameraFrame(jpegBytes)
-        }
-        val lang = currentConfig.nativeLang
-        liveClient?.sendQuickNudge(
-            "Kamerada şu an önümde görünen metni, tabelayı veya nesneyi en fazla 1-2 çok kısa cümleyle $lang olarak kulağıma özetle."
-        )
-        WhisperStateBus.addLog("[${nowStr()}] Anlık görsel tarama gönderildi.")
     }
 
     private fun stopSession() {

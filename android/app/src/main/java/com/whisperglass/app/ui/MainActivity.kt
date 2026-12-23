@@ -134,7 +134,6 @@ class MainActivity : AppCompatActivity() {
             WhisperMode.PROMPTER -> binding.chipModePrompter.isChecked = true
             WhisperMode.TRANSLATE -> binding.chipModeTranslate.isChecked = true
             WhisperMode.STRICT_GATE -> binding.chipModeStrict.isChecked = true
-            WhisperMode.VISUAL_GUIDE -> binding.chipModeVisual.isChecked = true
         }
         binding.tvHudMode.text = "MOD: ${config.mode.shortLabel}"
 
@@ -327,16 +326,6 @@ class MainActivity : AppCompatActivity() {
             WhisperForegroundService.toggleWearerSpeaking(this)
         }
 
-        // Instant camera snap & translate
-        binding.btnSnapTranslate.setOnClickListener {
-            if (!WhisperStateBus.state.value.isRunning) {
-                Toast.makeText(this, "Önce Başlat tuşuna basıp servisi açın.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            WhisperForegroundService.snapAndTranslate(latestJpegFrame)
-            Toast.makeText(this, "Görsel taranıyor, kulağa fısıldanacak...", Toast.LENGTH_SHORT).show()
-        }
-
         // Mic mute toggle
         binding.btnMuteMic.setOnClickListener {
             WhisperForegroundService.toggleMicMute(this)
@@ -348,7 +337,6 @@ class MainActivity : AppCompatActivity() {
             val mode = when (id) {
                 R.id.chipModeTranslate -> WhisperMode.TRANSLATE
                 R.id.chipModeStrict -> WhisperMode.STRICT_GATE
-                R.id.chipModeVisual -> WhisperMode.VISUAL_GUIDE
                 else -> WhisperMode.PROMPTER
             }
             config = config.copy(mode = mode)
