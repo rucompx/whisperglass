@@ -42,7 +42,7 @@ class NeuralSpeakerVerifier(private val context: Context) {
         private const val N_FFT = 512
         private const val N_MELS = 80
         private const val EMB_DIM = 512
-        private const val MAX_TEMPLATES = 6
+        private const val MAX_TEMPLATES = 12
         private const val MODEL_ASSET = "models/campplus_int8.onnx"
         // v2 profile file (exact Kaldi Hamming + 32768-scale embeddings)
         private const val PROFILE_FILE = "neural_wearer_embeddings_v2.json"
@@ -183,7 +183,7 @@ class NeuralSpeakerVerifier(private val context: Context) {
             // Wearer was JUST speaking (<3.5s ago) — prevent mid-sentence continuation leak
             effThreshold -= 0.06f
         }
-        effThreshold = effThreshold.coerceIn(0.28f, 0.72f)
+        effThreshold = effThreshold.coerceIn(0.25f, 0.72f)
 
         // If a longer segment (>2.2s) is borderline, inspect its 1st & 2nd halves to catch partial wearer speech
         if (bestSim < effThreshold && bestSim >= effThreshold - 0.12f && vadSpeechFloat.size >= (SAMPLE_RATE * 2.2f).toInt()) {

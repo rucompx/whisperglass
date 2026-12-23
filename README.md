@@ -1,12 +1,12 @@
-# WhisperGlass v2.1.0
+# WhisperGlass v2.2.0
 
-**Canlı Gözlük / Kulak Arkası Çeviri Sistemi — Yüksek Doğruluklu Cihaz İçi Nöral Ses Tanıma (WeSpeaker CAM++ & Silero VAD), Otomatik Ses Tanıtma/Test, Öncelikli Kuyruk ve Uyku Modu Koruması**
+**Canlı Gözlük / Kulak Arkası Çeviri Sistemi — 3 Katmanlı Kendi Ses & İngilizce Sessizlik Kapısı (`TurnTranslationGate`), Canlı Tek Tuşla Ses Öğretme, WeSpeaker CAM++ & Silero VAD ve Uyku Modu Koruması**
 
 ---
 
 ## APK İndir (Giriş Yapmadan Doğrudan)
 
-- **v2.1.0 APK (Anında Güncel — Önerilen):** [WhisperGlass-v2.1.0.apk](https://raw.githubusercontent.com/rucompx/whisperglass/main/releases/WhisperGlass-v2.1.0.apk)
+- **v2.2.0 APK (Anında Güncel — Önerilen):** [WhisperGlass-v2.2.0.apk](https://raw.githubusercontent.com/rucompx/whisperglass/main/releases/WhisperGlass-v2.2.0.apk)
 - **Her Zaman En Son Sürüm:** [WhisperGlass-latest.apk](https://raw.githubusercontent.com/rucompx/whisperglass/main/releases/WhisperGlass-latest.apk)
 - **Sürüm Notları & Geçmiş:** [GitHub Releases](https://github.com/rucompx/whisperglass/releases)
 

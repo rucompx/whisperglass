@@ -153,9 +153,9 @@ class MainActivity : AppCompatActivity() {
         binding.sbNoiseGate.progress = gateProgress
         binding.tvNoiseGateVal.text = "${config.noiseGateDb} dB"
 
-        // Neural CAM++ threshold range: 28% .. 65% (default 40%)
-        val thresholdPct = (config.voiceMatchThreshold * 100).toInt().coerceIn(28, 65)
-        binding.sbVoiceThreshold.progress = thresholdPct - 28
+        // Neural CAM++ threshold range: 25% .. 60% (default 35%)
+        val thresholdPct = (config.voiceMatchThreshold * 100).toInt().coerceIn(25, 60)
+        binding.sbVoiceThreshold.progress = thresholdPct - 25
         binding.tvVoiceThresholdVal.text = "%$thresholdPct"
 
         binding.swVoiceIdEnabled.isChecked = config.voiceIdEnabled
@@ -277,9 +277,9 @@ class MainActivity : AppCompatActivity() {
         binding.btnEnrollVoice.isEnabled = false
         binding.btnEnrollVoice.text = "Dinleniyor..."
         binding.tvEnrollHint.text = if (replaceExisting) {
-            "Doğal konuşun (otomatik dolar): \"Merhaba bu benim sesim. Hello, this is my voice.\""
+            "Gözlüğü takan kişi konuşsun (Wearer speaks): \"Hello, this is my voice. Do not translate me. Merhaba, teşekkürler.\""
         } else {
-            "Ek örnek için konuşun (ör. İngilizce veya farklı mesafeden 1-2 cümle)..."
+            "Gözlüğü takan kişi ek örnek konuşsun (İngilizce veya Türkçe denemesi)..."
         }
 
         val session = WearerVoiceEnrollmentSession(this)
@@ -564,6 +564,9 @@ class MainActivity : AppCompatActivity() {
         binding.btnEnrollVoice.setOnClickListener { handleEnrollButtonClick() }
         binding.btnCancelEnroll.setOnClickListener { activeEnrollSession?.cancel() }
         binding.btnWearerSpeaking.setOnClickListener { WhisperForegroundService.toggleWearerSpeaking(this) }
+        binding.btnTeachLastVoice.setOnClickListener {
+            WhisperForegroundService.teachLastVoiceAsWearer(this)
+        }
 
         binding.chipGroupMode.setOnCheckedStateChangeListener { _, checkedIds ->
             val id = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
@@ -625,10 +628,10 @@ class MainActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(sb: SeekBar?) {}
         })
 
-        // Neural CAM++ threshold slider: 28% .. 65% (progress 0..37, default 40%)
+        // Neural CAM++ threshold slider: 25% .. 60% (progress 0..35, default 35%)
         binding.sbVoiceThreshold.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                val pct = 28 + progress
+                val pct = 25 + progress
                 binding.tvVoiceThresholdVal.text = "%$pct"
                 if (fromUser) {
                     config = config.copy(voiceMatchThreshold = pct / 100f)
@@ -737,6 +740,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun launchContinuousService() {
         ConfigStore.save(this, config)
+        if (NeuralSpeakerVerifier.getSavedTemplateCount(this) == 0) {
+            Toast.makeText(
+                this,
+                "İngilizce otomatik engellenir. Türkçe denemeler için gözlük kullanıcısı 'Sesimi Tanıt' yapmalı.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
         WhisperForegroundService.start(this)
         if (config.cameraEnabled &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -840,10 +850,12 @@ class MainActivity : AppCompatActivity() {
                         binding.btnStartStop.text = "DURDUR — AKTİF ÇEVİRİYOR"
                         binding.btnStartStop.setBackgroundColor(getColor(R.color.wg_crimson))
                         binding.btnStartStop.setTextColor(getColor(R.color.wg_text_primary))
+                        binding.btnTeachLastVoice.visibility = View.VISIBLE
                     } else {
                         binding.btnStartStop.text = "BAŞLAT — ETRAFI ÇEVİR"
                         binding.btnStartStop.setBackgroundColor(getColor(R.color.wg_amber))
                         binding.btnStartStop.setTextColor(getColor(R.color.wg_amber_dark))
+                        binding.btnTeachLastVoice.visibility = View.GONE
                     }
 
                     val (badgeText, badgeColor) = when (st.connectionState) {

@@ -69,7 +69,7 @@ class SpeechSegmentPipeline(
     }
 
     @Volatile var voiceIdEnabled: Boolean = true
-    @Volatile var voiceMatchThreshold: Float = 0.40f
+    @Volatile var voiceMatchThreshold: Float = 0.35f
     @Volatile var minSpeechDb: Int = -54
 
     private val running = AtomicBoolean(false)
@@ -81,6 +81,8 @@ class SpeechSegmentPipeline(
 
     // Tracks last time wearer's own voice was verified so multi-clause continuations stay blocked
     @Volatile private var lastWearerVerifiedMs: Long = 0L
+    // Stores the most recent non-blocked VAD speech clip for 1-tap live "Son Ses Benimdi (Öğret)"
+    @Volatile private var lastPassedCleanSpeech: FloatArray? = null
 
     // 1st-order 85 Hz High-Pass Filter state
     private var hpfPrevX = 0f
@@ -254,6 +256,9 @@ class SpeechSegmentPipeline(
                 onSpeakerChecked(false, 0, isNear)
             }
 
+            // Save clean speech clip so 1-tap "Son Ses Benimdi (Öğret)" can hot-learn this exact live voice!
+            lastPassedCleanSpeech = speechAudio
+
             // Stage 3: Broadcast Loudness Normalization (-16 dBFS target + soft tanh limiter)
             // Uses full audio (with 256 ms pre-roll) so the other speaker's first word is never clipped!
             val fullAudio = concatFrames(fullList)
@@ -276,6 +281,28 @@ class SpeechSegmentPipeline(
             )
             queue.offer(utterance)
             onQueueDepthChanged(queue.size)
+        }
+    }
+
+    /**
+     * Hot-learns the most recent non-blocked live speech clip as the wearer's own voice!
+     * Runs on verifyExecutor without restarting audio/WebSocket; returns new template count or 0.
+     */
+    fun teachLastUtteranceAsWearer(onDone: (newTemplateCount: Int) -> Unit) {
+        val clip = lastPassedCleanSpeech
+        if (clip == null || clip.size < SAMPLE_RATE / 2) {
+            onDone(0)
+            return
+        }
+        lastPassedCleanSpeech = null
+        verifyExecutor.execute {
+            val ok = speakerVerifier.enrollCleanSpeech(clip, replaceExisting = false)
+            if (ok) {
+                lastWearerVerifiedMs = SystemClock.elapsedRealtime()
+                onDone(speakerVerifier.templateCount())
+            } else {
+                onDone(0)
+            }
         }
     }
 

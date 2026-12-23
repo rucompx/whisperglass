@@ -57,6 +57,7 @@ class WhisperForegroundService : Service() {
         const val ACTION_TOGGLE_WEARER_SPEAKING = "com.whisperglass.ACTION_TOGGLE_WEARER_SPEAKING"
         const val ACTION_TOGGLE_MIC_MUTE = "com.whisperglass.ACTION_TOGGLE_MIC_MUTE"
         const val ACTION_UPDATE_TUNING = "com.whisperglass.ACTION_UPDATE_TUNING"
+        const val ACTION_TEACH_LAST_VOICE = "com.whisperglass.ACTION_TEACH_LAST_VOICE"
 
         @Volatile
         private var activeInstance: WhisperForegroundService? = null
@@ -100,6 +101,14 @@ class WhisperForegroundService : Service() {
             }
             context.startService(intent)
         }
+
+        fun teachLastVoiceAsWearer(context: Context) {
+            if (activeInstance == null) return
+            val intent = Intent(context, WhisperForegroundService::class.java).apply {
+                action = ACTION_TEACH_LAST_VOICE
+            }
+            context.startService(intent)
+        }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -121,6 +130,7 @@ class WhisperForegroundService : Service() {
     @Volatile private var pipeline: SpeechSegmentPipeline? = null
     @Volatile private var audioEngine: NativeAudioEngine? = null
     @Volatile private var liveClient: GeminiLiveClient? = null
+    @Volatile private var turnGate: com.whisperglass.app.network.TurnTranslationGate? = null
     private var consumerThread: Thread? = null
     private val sessionActive = AtomicBoolean(false)
     @Volatile private var turnDoneLatch: CountDownLatch? = null
@@ -201,6 +211,36 @@ class WhisperForegroundService : Service() {
                 pipeline?.voiceIdEnabled = cfg.voiceIdEnabled
                 pipeline?.voiceMatchThreshold = cfg.voiceMatchThreshold
                 audioEngine?.updateVolume(cfg.whisperVolume)
+                return START_STICKY
+            }
+            ACTION_TEACH_LAST_VOICE -> {
+                // Immediately silence any ongoing whisper and hot-learn the last speech clip as wearer's own voice!
+                audioEngine?.flushPlayback()
+                pipeline?.teachLastUtteranceAsWearer { newCount ->
+                    mainHandler.post {
+                        if (newCount > 0) {
+                            WhisperStateBus.update {
+                                it.copy(
+                                    enrolledTemplates = newCount,
+                                    wearerVoiceAutoBlocked = true,
+                                    latestWhisper = "[ÖĞRENİLDİ ✓] Son ses gözlük kullanıcısının sesi olarak eklendi ($newCount vektör)."
+                                )
+                            }
+                            WhisperStateBus.addLog("[${nowStr()}] Canlı öğrenme: Son ses profile eklendi ($newCount vektör).")
+                            android.widget.Toast.makeText(
+                                applicationContext,
+                                "Son ses gözlük kullanıcısına öğretildi ✓ ($newCount vektör)",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            android.widget.Toast.makeText(
+                                applicationContext,
+                                "Öğretilecek son konuşma bulunamadı.",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                }
                 return START_STICKY
             }
             ACTION_START, null -> {
@@ -305,6 +345,22 @@ class WhisperForegroundService : Service() {
                 }
                 pipeline = segPipeline
 
+                val gate = com.whisperglass.app.network.TurnTranslationGate(
+                    onApprovedAudio = { b64 ->
+                        audioEngine?.enqueuePcm24kBase64(b64)
+                    },
+                    onFlushAudio = {
+                        audioEngine?.flushPlayback()
+                    },
+                    onRejectedLog = { reason ->
+                        WhisperStateBus.addLog("[${nowStr()}] $reason")
+                        WhisperStateBus.update { it.copy(wearerVoiceAutoBlocked = true) }
+                        mainHandler.removeCallbacks(clearWearerBlockedRunnable)
+                        mainHandler.postDelayed(clearWearerBlockedRunnable, 1800L)
+                    }
+                )
+                turnGate = gate
+
                 val client = GeminiLiveClient(
                     onState = { st, detail ->
                         WhisperStateBus.update {
@@ -323,9 +379,10 @@ class WhisperForegroundService : Service() {
                         }
                     },
                     onAudioPcm24k = { b64 ->
-                        audioEngine?.enqueuePcm24kBase64(b64)
+                        turnGate?.onAudioChunk(b64)
                     },
                     onInputTranscript = { delta ->
+                        turnGate?.onInputTranscript(delta)
                         WhisperStateBus.update { it.copy(questionForWearerAlert = false) }
                         val dist = WhisperStateBus.state.value.lastDistanceTag
                         val label = if (dist.isNotEmpty()) "ORTAM ($dist)" else "ORTAM"
@@ -337,6 +394,12 @@ class WhisperForegroundService : Service() {
                         )
                     },
                     onOutputTranscript = { delta ->
+                        val keep = turnGate?.onOutputTranscript(delta) ?: true
+                        if (!keep) return@GeminiLiveClient
+                        // Also suppress raw partial "SKIP" token from UI text
+                        val trimmedUpper = delta.trim().uppercase(Locale.ROOT)
+                        if (trimmedUpper == "SKIP" || trimmedUpper == "SKIP.") return@GeminiLiveClient
+
                         WhisperStateBus.updateLastEntryOrAdd(
                             isWhisper = true,
                             label = "KULAK FISILTISI",
@@ -357,6 +420,7 @@ class WhisperForegroundService : Service() {
                         questionAlertedThisTurn = false
                     },
                     onTurnComplete = {
+                        turnGate?.onTurnComplete()
                         questionAlertedThisTurn = false
                         turnDoneLatch?.countDown()
                     },
@@ -393,7 +457,7 @@ class WhisperForegroundService : Service() {
                 startQueueConsumerThread()
 
                 WhisperStateBus.addLog(
-                    "[${nowStr()}] v2.1.0 Nöral motor başlatıldı (Silero VAD + CAM++ ${verifier.enrolledSessions()}/3 profil, ${tplCount} vektör · Uyku Korumalı)."
+                    "[${nowStr()}] v2.2.0 Motor başlatıldı (CAM++ ${verifier.enrolledSessions()}/3 profil, ${tplCount} vektör + İngilizce/SKIP Kapısı · Uyku Korumalı)."
                 )
             } catch (t: Throwable) {
                 WhisperStateBus.addLog("[${nowStr()}] Başlatma hatası: ${t.message}")
@@ -437,6 +501,7 @@ class WhisperForegroundService : Service() {
                 val latch = CountDownLatch(1)
                 turnDoneLatch = latch
                 questionAlertedThisTurn = false
+                turnGate?.beginTurn(currentConfig.mode)
 
                 val sent = client.sendUtteranceSegment(item.pcm16kBytes)
                 if (!sent) {

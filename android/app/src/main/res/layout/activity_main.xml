@@ -319,6 +319,20 @@
                     app:strokeColor="@color/wg_border" />
             </LinearLayout>
 
+            <!-- 1-TAP ONLINE VOICE LEARNING BUTTON (Shown only while running) -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnTeachLastVoice"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:layout_marginTop="8dp"
+                android:text="Son Ses Benimdi — Öğret ve Sustur"
+                android:textColor="@color/wg_amber"
+                android:textSize="12sp"
+                android:visibility="gone"
+                app:cornerRadius="10dp"
+                app:strokeColor="@color/wg_amber" />
+
             <!-- INLINE AUTO-VAD VOICE ENROLLMENT & LIVE TEST BOX -->
             <LinearLayout
                 android:id="@+id/layoutEnrollProgress"
@@ -645,7 +659,7 @@
                 android:max="40"
                 android:progress="10" />
 
-            <!-- Own-Voice Neural Threshold Slider (28% .. 65%, default 40%) -->
+            <!-- Own-Voice Neural Threshold Slider (25% .. 60%, default 35%) -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -657,7 +671,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Nöral Ses Eşleşme Eşiği (CAM++ · İdeal %40)"
+                    android:text="Nöral Ses Eşleşme Eşiği (CAM++ · İdeal %35)"
                     android:textColor="@color/wg_text_secondary"
                     android:textSize="12sp" />
 
@@ -666,7 +680,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="monospace"
-                    android:text="%40"
+                    android:text="%35"
                     android:textColor="@color/wg_text_primary"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -675,8 +689,8 @@
                 android:id="@+id/sbVoiceThreshold"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:max="37"
-                android:progress="12" />
+                android:max="35"
+                android:progress="10" />
 
             <!-- Clean Switches -->
             <com.google.android.material.switchmaterial.SwitchMaterial

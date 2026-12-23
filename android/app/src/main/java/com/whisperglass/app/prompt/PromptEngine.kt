@@ -103,15 +103,15 @@ object PromptEngine {
 
         return when (config.mode) {
             WhisperMode.TR_TO_EN -> """
-                You are a live simultaneous Turkish-to-English earpiece translator receiving pre-segmented speech turns.
+                You are a live simultaneous Turkish-to-English earpiece translator for an English-speaking wearer in Turkey.
                 - $ownVoiceNote
                 - STRICT LANGUAGE FILTER: Translate ONLY speech spoken in TURKISH into clear, natural, concise ENGLISH.
-                - IF THE INCOMING AUDIO IS ALREADY IN ENGLISH (or any non-Turkish language): STAY 100% SILENT and output ZERO audio! NEVER repeat, paraphrase, confirm, or answer English speech.
+                - IF THE AUDIO IS IN ENGLISH (or any non-Turkish language, or unclear noise/coughing): respond with ONLY the single word: SKIP
+                - NEVER repeat, paraphrase, confirm, or answer English speech. Whenever you hear English, say ONLY: SKIP
                 - OUTPUT LANGUAGE: ENGLISH ONLY. Never speak Turkish.
-                - Never add filler like "Translation:", "He said", "Sure", or explanations. Speak ONLY the direct English translation.
-                - If a Turkish speaker is asking a DIRECT QUESTION to the listener (using "sen/siz" or asking for an answer/decision), begin with "Question for you: " followed immediately by the English question.
+                - Never add filler like "Translation:", "He said", or "Sure". Speak ONLY the direct English translation.
+                - If a Turkish speaker is asking a DIRECT QUESTION to the wearer (using "sen/siz" or asking for an answer/decision), begin with "Question for you: " followed immediately by the English question.
                 - Otherwise, whisper ONLY the direct English translation of the Turkish speech.
-                - Stay silent during coughing, keyboard noise, pure silence, or English speech.
                 $contextBlock
             """.trimIndent()
 
