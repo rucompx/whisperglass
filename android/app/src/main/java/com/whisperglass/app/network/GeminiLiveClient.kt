@@ -334,8 +334,9 @@ class GeminiLiveClient(
         val generationConfig = JSONObject()
             .put("responseModalities", JSONArray().put("AUDIO"))
 
-        // Attach prebuilt voice config on L0/L1 (omitted on bare L2 fallback; never send unsupported languageCode!)
+        // Low temperature (0.2) locks Gemini strictly onto faithful translation and prevents chatty AI-assistant drift!
         if (setupLevel < 2) {
+            generationConfig.put("temperature", 0.2)
             val speechConfig = JSONObject().put(
                 "voiceConfig",
                 JSONObject().put(

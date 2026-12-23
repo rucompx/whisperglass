@@ -122,6 +122,21 @@ class TurnTranslationGate(
             return
         }
 
+        // 1b. Guard against accidental AI-assistant self-replies ("As an AI", "How can I help", etc.)
+        val outLower = outText.lowercase(Locale.ROOT)
+        if (outLower.contains("as an ai") ||
+            outLower.contains("i am an ai") ||
+            outLower.contains("i'm an ai") ||
+            outLower.contains("how can i help") ||
+            outLower.contains("how may i help") ||
+            outLower.contains("i don't have access to real-time") ||
+            outLower.contains("i cannot check the current time") ||
+            outLower.contains("as a language model")
+        ) {
+            rejectTurn("Blocked accidental AI assistant reply")
+            return
+        }
+
         // In non-TR_TO_EN modes, approve as soon as output is clearly not SKIP
         if (activeMode != WhisperMode.TR_TO_EN) {
             if (forceFinalize || (outText.length >= 4 && !outCleanUpper.startsWith("SK"))) {

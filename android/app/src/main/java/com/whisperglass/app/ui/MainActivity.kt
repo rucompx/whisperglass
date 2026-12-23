@@ -158,13 +158,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun showWhatsNewDialog() {
         val message = """
-            • On-Device Neural Music & Cafe Noise Filter (GTCRN) — Strips background music and restaurant noise by ~18 dB in real time BEFORE speech detection so music no longer breaks translations!
+            • Strict Translator-Only Lock (No AI Replies!) — Low-temperature (0.2) decoding, concrete question-translation rules, and an AI-reply blocker ensure Turkish questions are ALWAYS translated — never answered as an AI assistant.
+
+            • On-Device Neural Music & Cafe Noise Filter (GTCRN) — Strips background music and restaurant noise by ~18 dB in real time BEFORE speech detection.
 
             • Distant Voice Clarity Boost — Preserves 97%+ of quiet distant voices and lifts 2–4 kHz consonant clarity so far speakers sound crisp.
 
-            • Regional Turkish Dialects & Accents (Şive) — Tuned to understand fast, colloquial, and regional Turkish accents (Karadeniz, Eastern, Aegean, street Turkish) and ignore background song lyrics / TV ads.
-
-            • Adaptive Loud-Room VAD — Automatically adjusts speech sensitivity in noisy venues while staying ultra-sensitive in quiet rooms.
+            • Regional Turkish Dialects & Accents (Şive) — Understands fast, colloquial, and regional Turkish accents and mutes background song lyrics / TV ads.
         """.trimIndent()
 
         AlertDialog.Builder(this)
