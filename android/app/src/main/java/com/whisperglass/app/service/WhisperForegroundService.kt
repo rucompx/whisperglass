@@ -29,6 +29,7 @@ import android.os.SystemClock
 import android.util.Base64
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.whisperglass.app.BuildConfig
 import com.whisperglass.app.R
 import com.whisperglass.app.audio.NativeAudioEngine
 import com.whisperglass.app.audio.NeuralSpeakerVerifier
@@ -474,7 +475,7 @@ class WhisperForegroundService : Service() {
                 startQueueConsumerThread()
 
                 WhisperStateBus.addLog(
-                    "[${nowStr()}] v2.3.0 Engine started (CAM++ ${verifier.enrolledSessions()}/3, $tplCount vectors + EN/SKIP Gate · Sleep Guard)."
+                    "[${nowStr()}] v${BuildConfig.VERSION_NAME} Engine started (CAM++ ${verifier.enrolledSessions()}/3, $tplCount vectors + EN/SKIP Gate · Sleep Guard)."
                 )
             } catch (t: Throwable) {
                 WhisperStateBus.addLog("[${nowStr()}] Start error: ${t.message}")

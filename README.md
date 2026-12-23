@@ -1,4 +1,4 @@
-# WhisperGlass v2.4.3
+# WhisperGlass v2.5.0
 
 **Live Smart-Glasses / Bluetooth Earpiece Simultaneous Translator (Native Android Kotlin + On-Device ONNX Neural Stack + Gemini Live API)**
 
@@ -8,13 +8,19 @@ Built for an English-speaking wearer in Türkiye: whispers natural, concise Engl
 
 ## Direct APK Download (No GitHub Login Required)
 
-- **v2.4.3 APK (Recommended):** [WhisperGlass-v2.4.3.apk](https://raw.githubusercontent.com/rucompx/whisperglass/v2.4.3/releases/WhisperGlass-v2.4.3.apk)
-- **Always Latest APK:** [WhisperGlass-latest.apk](https://raw.githubusercontent.com/rucompx/whisperglass/main/releases/WhisperGlass-latest.apk)
+- **Latest APK (Recommended):** [WhisperGlass-latest.apk](https://raw.githubusercontent.com/rucompx/whisperglass/main/releases/WhisperGlass-latest.apk)
+- **Previous version:** [WhisperGlass-v2.4.3.apk](https://raw.githubusercontent.com/rucompx/whisperglass/v2.4.3/releases/WhisperGlass-v2.4.3.apk)
 - **All Releases & Changelog:** [GitHub Releases](https://github.com/rucompx/whisperglass/releases)
 
 ---
 
-## Key Capabilities (`v2.4.3`)
+## What changed in `v2.5.0`
+
+- Own-voice recognition gives the same result on every run. Enroll your voice once more after the update.
+- Turkish sentences that start with words such as "Her", "On" or "Can" are no longer muted as English.
+- No ~1 s wait between two queued translations.
+
+## Key Capabilities
 
 1. **Smart-Glasses Idle LED & Battery Saver (`v2.4.3`)**
    - On-demand `AudioTrack` with a **60 ms silent Bluetooth A2DP wake lead-in** (zero word clipping) that automatically pauses & flushes **~1s** after each whisper, plus on-demand `MediaSession` & `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`.
@@ -52,7 +58,7 @@ cd whisperglass/android
 
 ### Repository Structure
 - [`AGENTS.md`](./AGENTS.md) — AI coding agent guide, invariants, and release workflow
-- [`ARCHITECTURE.md`](./ARCHITECTURE.md) — Full `v2.4.3` neural & network architecture
+- [`ARCHITECTURE.md`](./ARCHITECTURE.md) — Full `v2.5.0` neural & network architecture
 - `android/` — Native Kotlin Android Studio / Gradle project + bundled ONNX models
 - `releases/WhisperGlass-latest.apk` — Newest signed APK. Older versions stay available on their git tags (`vX.Y.Z`)
 - `web/` — Early browser-based prototype

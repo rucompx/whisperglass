@@ -1,4 +1,4 @@
-# WhisperGlass v2.4.3 — Technical Architecture
+# WhisperGlass v2.5.0 — Technical Architecture
 
 **WhisperGlass** (`com.whisperglass.app`) is an ultra-low-latency native Kotlin Android simultaneous translator for smart glasses and Bluetooth earpieces. It combines **three on-device ONNX neural models** with the **Gemini Live API (`BidiGenerateContent` WebSocket)** to whisper natural English translations of ambient Turkish speech while muting the wearer's own voice, filtering cafe/music noise, preserving long Turkish SOV sentences, surviving phone sleep/Doze mode, and keeping smart-glasses LEDs off during silence.
 

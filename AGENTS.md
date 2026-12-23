@@ -26,7 +26,7 @@ This file gives any AI coding agent (Antigravity, Claude Code, Cursor, Codex, Gi
 whisperglass/
 ├── AGENTS.md                   # This agent handoff guide
 ├── CLAUDE.md                   # Pointer to AGENTS.md for Claude Code
-├── ARCHITECTURE.md             # Full v2.4.3 system & neural pipeline architecture
+├── ARCHITECTURE.md             # Full v2.5.0 system & neural pipeline architecture
 ├── README.md                   # User overview, APK download links & quick start
 ├── android/                    # Native Kotlin Android project (compileSdk 35, minSdk 26, JDK 17)
 │   ├── gradlew / gradlew.bat   # Portable Gradle 8.8 wrapper
@@ -144,11 +144,5 @@ Output APKs:
   1. Increment `versionCode` and update `versionName` in `android/app/build.gradle.kts`.
   2. Update `showWhatsNewDialog()` in `android/app/src/main/java/com/whisperglass/app/ui/MainActivity.kt` (keep 100% English).
   3. Update `README.md` with the new version link.
-  4. Verify signature (`apksigner verify`) and badging (`aapt2 dump badging`).
-  5. Overwrite the latest APK, commit, push to `main`, then create the GitHub Release with the versioned APK attached:
-     ```bash
-     cp android/app/build/outputs/apk/release/app-release.apk releases/WhisperGlass-latest.apk
-     git add releases/WhisperGlass-latest.apk && git commit -m "Release vX.Y.Z" && git push
-     cp releases/WhisperGlass-latest.apk WhisperGlass-vX.Y.Z.apk
-     gh release create vX.Y.Z WhisperGlass-vX.Y.Z.apk --title "WhisperGlass vX.Y.Z — ..." --notes "..."
-     ```
+  4. Merge to `main`, then run the **Signed release** workflow (Actions tab, or `gh workflow run release.yml`). It runs the tests, builds with the release key, checks signature / certificate / versionCode against the published APK (`scripts/check-release-apk.sh`), replaces `releases/WhisperGlass-latest.apk` on `main` and creates the GitHub Release. `-f publish=false` builds and checks only.
+  5. The workflow needs the repository secrets `WG_KEYSTORE_B64`, `WG_STORE_PASS` and `WG_KEY_PASS`. Only the repository owner sets them. NEVER print them in a log or add them to a `pull_request` workflow.

@@ -1,0 +1,37 @@
+name: TEMP release selftest
+on:
+  push:
+    branches: [release/v2.5.0]
+permissions:
+  contents: read
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Selftest
+        run: |
+          set -x
+          raw=https://raw.githubusercontent.com/rucompx/whisperglass
+          curl -sfL -o /tmp/v242.apk $raw/v2.4.2/releases/WhisperGlass-v2.4.2.apk
+          pub=releases/WhisperGlass-latest.apk
+          chk() { bash scripts/check-release-apk.sh "$1" "$2"; }
+          chk $pub /tmp/v242.apk && echo "SELF 1 ok: real update accepted" || echo "SELF 1 BAD"
+          chk /tmp/v242.apk $pub && echo "SELF 2 BAD" || echo "SELF 2 ok: downgrade refused"
+          P=throwaway-$RANDOM$RANDOM
+          keytool -genkeypair -keystore /tmp/k.jks -alias whisperglass -keyalg RSA -keysize 2048 -validity 30 -storepass "$P" -keypass "$P" -dname CN=selftest
+          B64="$(base64 -w0 /tmp/k.jks)"
+          printf '%s\r\n' "$B64" | base64 -di > android/app/whisperglass-release.jks
+          cmp /tmp/k.jks android/app/whisperglass-release.jks && echo "SELF 3 ok: keystore round trip" || echo "SELF 3 BAD"
+          cd android
+          ./gradlew assembleRelease --no-daemon > /tmp/nopass.log 2>&1 && echo "SELF 4 BAD" || { grep -q "WG_STORE_PASS / WG_KEY_PASS are not set" /tmp/nopass.log && echo "SELF 4 ok: missing password refused" || { echo "SELF 4 BAD"; tail -30 /tmp/nopass.log; }; }
+          WG_STORE_PASS="$P" WG_KEY_PASS="$P" ./gradlew assembleRelease --no-daemon | tail -5
+          cd ..
+          new=android/app/build/outputs/apk/release/app-release.apk
+          chk $new $new && echo "SELF 5 ok: signed build verifies" || echo "SELF 5 BAD"
+          chk $new $pub && echo "SELF 6 BAD" || echo "SELF 6 ok: wrong key refused"
+          sed -n 's/^ *versionName = "\([0-9][0-9.]*\)".*/SELF version \1/p' android/app/build.gradle.kts
