@@ -35,12 +35,12 @@ data class WhisperConfig(
     val replyInForeign: Boolean = true,
     val translateOtherTurkishToEnglish: Boolean = true,
     val voiceIdEnabled: Boolean = true,
-    val voiceMatchThreshold: Float = 0.82f,
+    val voiceMatchThreshold: Float = 0.90f,
     val contextNote: String = "",
     val sensitivity: GateSensitivity = GateSensitivity.BALANCED,
     val proactiveAudio: Boolean = false,
-    val noiseGateDb: Int = -54,
-    val whisperVolume: Float = 0.90f,
+    val noiseGateDb: Int = -56,
+    val whisperVolume: Float = 0.95f,
     val cameraEnabled: Boolean = false,
     val cameraFps: Float = 0.5f,
     val useBluetoothSco: Boolean = false
@@ -66,12 +66,12 @@ object ConfigStore {
             replyInForeign = p.getBoolean("replyInForeign", true),
             translateOtherTurkishToEnglish = p.getBoolean("translateOtherTurkishToEnglish", true),
             voiceIdEnabled = p.getBoolean("voiceIdEnabled", true),
-            voiceMatchThreshold = p.getFloat("voiceMatchThreshold_v13", 0.82f),
+            voiceMatchThreshold = p.getFloat("voiceMatchThreshold_v15", 0.90f),
             contextNote = p.getString("contextNote", "") ?: "",
             sensitivity = GateSensitivity.fromId(p.getString("sensitivity", GateSensitivity.BALANCED.id)),
             proactiveAudio = p.getBoolean("proactiveAudio_v12", false),
-            noiseGateDb = p.getInt("noiseGateDb_v13", -54),
-            whisperVolume = p.getFloat("whisperVolume", 0.90f),
+            noiseGateDb = p.getInt("noiseGateDb_v15", -56),
+            whisperVolume = p.getFloat("whisperVolume", 0.95f),
             cameraEnabled = p.getBoolean("cameraEnabled_v12", false),
             cameraFps = p.getFloat("cameraFps", 0.5f),
             useBluetoothSco = p.getBoolean("useBluetoothSco", false)
@@ -92,11 +92,11 @@ object ConfigStore {
             .putBoolean("replyInForeign", c.replyInForeign)
             .putBoolean("translateOtherTurkishToEnglish", c.translateOtherTurkishToEnglish)
             .putBoolean("voiceIdEnabled", c.voiceIdEnabled)
-            .putFloat("voiceMatchThreshold_v13", c.voiceMatchThreshold)
+            .putFloat("voiceMatchThreshold_v15", c.voiceMatchThreshold)
             .putString("contextNote", c.contextNote)
             .putString("sensitivity", c.sensitivity.id)
             .putBoolean("proactiveAudio_v12", c.proactiveAudio)
-            .putInt("noiseGateDb_v13", c.noiseGateDb)
+            .putInt("noiseGateDb_v15", c.noiseGateDb)
             .putFloat("whisperVolume", c.whisperVolume)
             .putBoolean("cameraEnabled_v12", c.cameraEnabled)
             .putFloat("cameraFps", c.cameraFps)

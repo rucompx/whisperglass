@@ -262,7 +262,7 @@
                     android:layout_height="46dp"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
-                    android:text="Sesimi Tanıt (5 sn)"
+                    android:text="Sesimi Tanıt (2 sn)"
                     android:textColor="@color/wg_amber"
                     android:textSize="12.5sp"
                     app:cornerRadius="10dp"
@@ -281,7 +281,7 @@
                     app:strokeColor="@color/wg_border" />
             </LinearLayout>
 
-            <!-- INLINE 5-SECOND VOICE ENROLLMENT PROGRESS (Only shown while recording) -->
+            <!-- INLINE 2-SECOND VOICE ENROLLMENT PROGRESS (Only shown while recording) -->
             <LinearLayout
                 android:id="@+id/layoutEnrollProgress"
                 android:layout_width="match_parent"
@@ -295,9 +295,9 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Normal sesinizle okuyun (5 sn):\n&quot;Merhaba, bu benim kendi sesim. Ben konuşurken sistem sessiz kalacak, sadece etrafımdakileri çevirecek.&quot;"
+                    android:text="Sadece 2 saniye konuşun: &quot;Merhaba, benim sesim bu.&quot;"
                     android:textColor="@color/wg_text_primary"
-                    android:textSize="12.5sp" />
+                    android:textSize="13sp" />
 
                 <ProgressBar
                     android:id="@+id/pbEnrollProgress"

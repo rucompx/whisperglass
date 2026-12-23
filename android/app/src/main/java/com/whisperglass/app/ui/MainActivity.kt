@@ -186,7 +186,7 @@ class MainActivity : AppCompatActivity() {
             binding.btnEnrollVoice.setTextColor(getColor(R.color.wg_emerald))
             binding.btnEnrollVoice.strokeColor = android.content.res.ColorStateList.valueOf(getColor(R.color.wg_emerald))
         } else {
-            binding.btnEnrollVoice.text = "Sesimi Tanıt (5 sn)"
+            binding.btnEnrollVoice.text = "Sesimi Tanıt (2 sn)"
             binding.btnEnrollVoice.setTextColor(getColor(R.color.wg_amber))
             binding.btnEnrollVoice.strokeColor = android.content.res.ColorStateList.valueOf(getColor(R.color.wg_amber))
         }
@@ -197,8 +197,8 @@ class MainActivity : AppCompatActivity() {
         if (voiceMatcher.hasProfile()) {
             AlertDialog.Builder(this)
                 .setTitle("Kişisel Ses Profili")
-                .setMessage("Ses profiliniz kayıtlı. Kendi sözleriniz çevrilmez.\nYeniden kayıt almak mı yoksa profili silmek mi istersiniz?")
-                .setPositiveButton("Yeniden Tanıt (5 sn)") { _, _ -> requestEnrollVoice() }
+                .setMessage("Ses profiliniz kayıtlı. Yeniden 2 saniyelik kayıt almak mı yoksa profili silmek mi istersiniz?")
+                .setPositiveButton("Yeniden Tanıt (2 sn)") { _, _ -> requestEnrollVoice() }
                 .setNeutralButton("Profili Sil") { _, _ ->
                     voiceMatcher.clearProfile()
                     updateVoiceEnrollButton()
@@ -232,13 +232,12 @@ class MainActivity : AppCompatActivity() {
         binding.layoutEnrollProgress.visibility = View.VISIBLE
         binding.pbEnrollProgress.progress = 0
         binding.btnEnrollVoice.isEnabled = false
-        binding.btnEnrollVoice.text = "Dinleniyor..."
+        binding.btnEnrollVoice.text = "Konuşun..."
 
         lifecycleScope.launch {
             val enrolledProfile = withContext(Dispatchers.IO) {
                 val sampleRate = 16000
-                val durationSec = 5
-                val totalBytes = sampleRate * 2 * durationSec
+                val totalBytes = (sampleRate * 2 * 25) / 10 // 2.5 seconds = super quick!
                 val minBuf = AudioRecord.getMinBufferSize(
                     sampleRate,
                     AudioFormat.CHANNEL_IN_MONO,

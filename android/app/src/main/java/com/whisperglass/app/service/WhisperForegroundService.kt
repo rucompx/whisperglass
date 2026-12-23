@@ -291,8 +291,7 @@ class WhisperForegroundService : Service() {
 
         try {
             audioEngine?.start(cfg.useBluetoothSco)
-            val wavRef = if (cfg.voiceIdEnabled) matcher.getReferenceWavBase64() else null
-            liveClient?.connect(cfg, enrolledVoiceWavBase64 = wavRef)
+            liveClient?.connect(cfg, enrolledVoiceWavBase64 = null)
             WhisperStateBus.addLog("[${nowStr()}] Sürekli aktif servis başlatıldı (Ses izi: ${matcher.hasProfile()}).")
         } catch (t: Throwable) {
             WhisperStateBus.addLog("[${nowStr()}] Ses başlatma hatası: ${t.message}")

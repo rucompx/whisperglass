@@ -271,16 +271,7 @@ class GeminiLiveClient(
             isSetupComplete = true
             reconnectAttempt = 0
             val cfg = config
-            val wav = wearerWavBase64
-            if (resumptionHandle == null && cfg?.voiceIdEnabled == true && !wav.isNullOrBlank()) {
-                sendWearerVoiceCalibration(wav)
-            }
-            val label = if (!wav.isNullOrBlank() && cfg?.voiceIdEnabled == true) {
-                "Canlı · Ses İzi Aktif"
-            } else {
-                "Canlı · Fısıltı Aktif"
-            }
-            onState("connected", label)
+            onState("connected", "Canlı · Etraf Çevriliyor")
             onLog("Oturum hazır (${cfg?.model})")
             return
         }

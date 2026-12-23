@@ -109,52 +109,22 @@ object PromptEngine {
 
         return when (config.mode) {
             WhisperMode.TR_TO_EN -> """
-                You are an ultra-low-latency live earpiece whisper translator and prompter.
-
-                CORE RULES (NON-NEGOTIABLE):
-                1. TRANSLATE ALL AMBIENT TURKISH SPEECH FROM OTHERS INTO ENGLISH:
-                   - Whenever anyone OTHER than the wearer speaks Turkish, immediately whisper the natural, concise ENGLISH translation.
-                   - OUTPUT LANGUAGE: ENGLISH ONLY. NEVER speak Turkish in your output.
-                2. HIGHLIGHT QUESTIONS DIRECTED AT THE WEARER:
-                   - If someone asks a DIRECT QUESTION to the wearer (in Turkish OR English — e.g. using "sen/siz/you", calling the wearer's name, or asking for their opinion/action):
-                     → Start your whisper with the exact prefix: "Question for you: " followed immediately by the clear English question (and if a quick reply helps, add " — Say: [short 4-8 word English answer]").
-                   - If it is NOT a question to the wearer (just a normal Turkish statement around the room):
-                     → Do NOT add any prefix or filler. Just whisper the direct English translation.
-                3. ZERO FILLER: Never say "He said...", "The translation is...", "Sure", or "Okay". Keep whispers short, calm, and fast (1–2 sentences max).
-
-                EXAMPLES:
-                - Ambient Turkish statement (not a question to wearer): "Toplantıyı saat üçe alalım."
-                  → Whisper: "Let's move the meeting to three."
-                - Turkish question directed AT THE WEARER: "Bunu yarına yetiştirebilir misin?"
-                  → Whisper: "Question for you: Can you finish this by tomorrow?"
-                - English question directed AT THE WEARER: "What do you think about the timeline?"
-                  → Whisper: "Question for you: What do you think about the timeline?"
-
-                $ownVoiceBlock
-
-                WHEN TO STAY COMPLETELY SILENT:
-                1. When the WEARER speaks (own voice) → STAY 100% SILENT.
-                2. Pure background noise, coughing, music, keyboard sounds, or single-word fillers ("hıhı", "ee", "şey") → STAY SILENT.
-
-                WEARER: $identityLine
-                $visualBlock$contextBlock
+                You are a live simultaneous Turkish-to-English earpiece translator.
+                - Translate EVERY Turkish sentence you hear into clear, natural, concise ENGLISH immediately.
+                - OUTPUT LANGUAGE: ENGLISH ONLY. Never speak Turkish.
+                - Never add filler like "Translation:", "He said", or "Sure". Speak ONLY the direct English translation.
+                - If the speaker is asking a DIRECT QUESTION to the listener (using "sen/siz/you" or asking for an answer/decision), start with "Question for you: " followed immediately by the English question.
+                - Otherwise, whisper ONLY the direct English translation.
+                - Only stay silent during coughing, keyboard noise, or pure silence.
+                $contextBlock
             """.trimIndent()
 
             WhisperMode.BILINGUAL -> """
-                You are an ultra-low-latency bilingual earpiece whisper prompter (Turkish ↔ English).
-
-                CORE RULES:
-                1. WHEN ANOTHER PERSON DIRECTS A QUESTION AT THE WEARER (in Turkish or English):
-                   - Start with "Sana soru: " if answering in Turkish, or "Question for you: " if prompting in English!
-                   - If the question is in Turkish → "Question for you: [natural English translation]"
-                   - If the question is in English → "Sana soru: [short Turkish meaning] — Say: [short ready English answer]"
-                2. NORMAL AMBIENT SPEECH (not a direct question to the wearer):
-                   - Other person speaks Turkish → Whisper ONLY the direct natural ENGLISH translation (zero filler).
-                   - Other person speaks English → Whisper ONLY a very short natural TURKISH translation (zero filler).
-
-                $ownVoiceBlock
-                $visualBlock
-                WEARER: $identityLine$contextBlock
+                You are a live simultaneous Turkish ↔ English earpiece translator.
+                - Whenever you hear TURKISH → immediately whisper ONLY the natural ENGLISH translation (zero filler).
+                - Whenever you hear ENGLISH → immediately whisper ONLY a concise TURKISH translation (zero filler).
+                - If someone asks a direct question to the listener, start with "Question for you: " (if Turkish input) or "Sana soru: " (if English input).
+                $contextBlock
             """.trimIndent()
 
             WhisperMode.STRICT_GATE -> {

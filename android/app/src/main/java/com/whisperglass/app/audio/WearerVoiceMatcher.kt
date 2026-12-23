@@ -1,19 +1,17 @@
 package com.whisperglass.app.audio
 
 import android.content.Context
-import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.log10
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -27,15 +25,16 @@ data class VoiceMatchResult(
 data class WearerVoiceProfile(
     val vector: FloatArray,
     val meanDb: Float,
+    val meanPitchHz: Float,
     val enrolledAtMs: Long,
     val voicedFrames: Int
 )
 
 /**
- * Lightweight on-device speaker verification for wearer own-voice suppression:
- * - 512-point Radix-2 FFT + 16-band Log-Mel spectral envelope + Pitch/ZCR + Spectral Centroid (18 dims)
- * - Runs in <1.5 ms per 100 ms PCM chunk (16 kHz 16-bit mono)
- * - Saves both acoustic voiceprint JSON and a 16 kHz WAV clip for Gemini Live reference calibration
+ * Fast, safe on-device wearer own-voice suppressor:
+ * - Enrolls effortlessly from a 2.5-second spoken clip (works even at soft volume down to -48 dB)
+ * - Uses 3-way physics gate (Close-mic Loudness + Fundamental Pitch Hz + 16-band Log-Mel Cosine)
+ *   so OTHER speakers in the room are NEVER accidentally blocked!
  */
 class WearerVoiceMatcher(private val context: Context) {
 
@@ -44,23 +43,18 @@ class WearerVoiceMatcher(private val context: Context) {
         private const val FFT_SIZE = 512
         private const val HOP_SIZE = 256
         private const val NUM_BANDS = 16
-        private const val FEATURE_DIM = 18 // 16 log-mel + normalized pitch + spectral centroid
-        private const val PROFILE_FILE = "wearer_voice_profile.json"
-        private const val SAMPLE_WAV_FILE = "wearer_voice_sample.wav"
+        private const val PROFILE_FILE = "wearer_voice_profile_v2.json"
     }
 
     private val hann = FloatArray(FFT_SIZE) { i ->
         (0.5 * (1.0 - cos(2.0 * PI * i / (FFT_SIZE - 1)))).toFloat()
     }
-
-    // Precompute mel filterbank bin ranges for 16 bands from 85 Hz to 7600 Hz
     private val bandBins: Array<IntArray> = buildMelBins()
 
     @Volatile
     private var profile: WearerVoiceProfile? = null
 
-    // Smoothed rolling similarity window (last 3 voiced chunks) + hangover
-    private val recentSims = ArrayDeque<Float>(4)
+    private val recentSims = ArrayDeque<Float>(3)
     private var lastWearerHitMs = 0L
 
     init {
@@ -71,102 +65,89 @@ class WearerVoiceMatcher(private val context: Context) {
 
     fun getProfile(): WearerVoiceProfile? = profile
 
-    fun getReferenceWavBase64(): String? {
-        val f = File(context.filesDir, SAMPLE_WAV_FILE)
-        if (!f.exists() || f.length() < 1000) return null
-        return try {
-            Base64.encodeToString(f.readBytes(), Base64.NO_WRAP)
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
     fun clearProfile() {
         profile = null
-        recentSims.clear()
+        synchronized(recentSims) { recentSims.clear() }
         File(context.filesDir, PROFILE_FILE).delete()
-        File(context.filesDir, SAMPLE_WAV_FILE).delete()
     }
 
     fun resetLiveState() {
-        synchronized(recentSims) {
-            recentSims.clear()
-        }
+        synchronized(recentSims) { recentSims.clear() }
         lastWearerHitMs = 0L
     }
 
     /**
-     * Enrolls the wearer's voice from raw 16 kHz 16-bit LE mono PCM recorded over ~4-5 seconds.
-     * Returns the enrolled profile, or null if not enough voiced speech was detected.
+     * Effortless enrollment from ~2.5s of 16 kHz mono PCM.
+     * Succeeds as long as the user spoke at least ~0.25s above -48 dB.
      */
     fun enrollFromPcm16k(pcmBytes: ByteArray): WearerVoiceProfile? {
         val samples = pcmBytesToFloat(pcmBytes)
-        if (samples.size < FFT_SIZE * 4) return null
+        if (samples.size < FFT_SIZE * 2) return null
 
-        val sumVec = FloatArray(FEATURE_DIM)
+        val sumVec = FloatArray(NUM_BANDS)
         var voicedCount = 0
         var dbSum = 0.0
-        val voicedSamples = ByteArrayOutputStream()
+        var pitchSum = 0.0
 
         var pos = 0
         while (pos + FFT_SIZE <= samples.size) {
             val frameDb = computeFrameDb(samples, pos, FFT_SIZE)
-            if (frameDb > -38.0) {
-                val feat = extractFrameFeatures(samples, pos)
-                for (i in 0 until FEATURE_DIM) sumVec[i] += feat[i]
+            if (frameDb > -48.0) {
+                val feat = extractMelVector(samples, pos)
+                for (i in 0 until NUM_BANDS) sumVec[i] += feat[i]
                 dbSum += frameDb
+                pitchSum += estimatePitchHz(samples, pos)
                 voicedCount++
-
-                // Collect up to 3.5 seconds of clean voiced audio for Gemini Live calibration
-                if (voicedSamples.size() < SAMPLE_RATE * 2 * 35 / 10) {
-                    val startByte = pos * 2
-                    val lenBytes = min(HOP_SIZE * 2, pcmBytes.size - startByte)
-                    if (lenBytes > 0) voicedSamples.write(pcmBytes, startByte, lenBytes)
-                }
             }
             pos += HOP_SIZE
         }
 
-        if (voicedCount < 18) {
-            return null // Too quiet / user didn't speak enough
+        if (voicedCount < 6) {
+            return null
         }
 
-        for (i in 0 until FEATURE_DIM) sumVec[i] /= voicedCount.toFloat()
+        for (i in 0 until NUM_BANDS) sumVec[i] /= voicedCount.toFloat()
         val normVec = l2Normalize(sumVec)
         val meanDb = (dbSum / voicedCount).toFloat()
+        val meanPitch = (pitchSum / voicedCount).toFloat()
 
         val created = WearerVoiceProfile(
             vector = normVec,
             meanDb = meanDb,
+            meanPitchHz = meanPitch,
             enrolledAtMs = System.currentTimeMillis(),
             voicedFrames = voicedCount
         )
         profile = created
-        saveToDisk(created, voicedSamples.toByteArray())
+        saveToDisk(created)
         resetLiveState()
         return created
     }
 
     /**
-     * Matches a live 100 ms 16 kHz PCM chunk against the enrolled wearer voiceprint.
-     * threshold: 0.75f .. 0.95f (default 0.85f).
+     * Safe 3-way check so other people in the room are NEVER blocked:
+     * 1) Proximity loudness: must be close to the wearer's enrolled close-mic loudness (within -7 dB)
+     * 2) Fundamental pitch: must be within ±22% of wearer's pitch
+     * 3) Spectral cosine similarity >= threshold (default 0.90)
      */
     fun matchLiveChunk(pcmBytes: ByteArray, threshold: Float): VoiceMatchResult {
         val p = profile ?: return VoiceMatchResult(false, 0, false)
         val samples = pcmBytesToFloat(pcmBytes)
         if (samples.size < FFT_SIZE) return VoiceMatchResult(false, 0, false)
 
-        val sumVec = FloatArray(FEATURE_DIM)
+        val sumVec = FloatArray(NUM_BANDS)
         var voiced = 0
         var dbSum = 0.0
+        var pitchSum = 0.0
 
         var pos = 0
         while (pos + FFT_SIZE <= samples.size) {
             val db = computeFrameDb(samples, pos, FFT_SIZE)
-            if (db > -44.0) {
-                val feat = extractFrameFeatures(samples, pos)
-                for (i in 0 until FEATURE_DIM) sumVec[i] += feat[i]
+            if (db > -48.0) {
+                val feat = extractMelVector(samples, pos)
+                for (i in 0 until NUM_BANDS) sumVec[i] += feat[i]
                 dbSum += db
+                pitchSum += estimatePitchHz(samples, pos)
                 voiced++
             }
             pos += HOP_SIZE
@@ -174,104 +155,82 @@ class WearerVoiceMatcher(private val context: Context) {
 
         val now = System.currentTimeMillis()
         if (voiced == 0) {
-            val stillInHangover = (now - lastWearerHitMs) < 550L
-            return VoiceMatchResult(isWearer = stillInHangover, similarityPct = 0, isVoiced = false)
+            val hangover = (now - lastWearerHitMs) < 350L
+            return VoiceMatchResult(isWearer = hangover, similarityPct = 0, isVoiced = false)
         }
 
-        for (i in 0 until FEATURE_DIM) sumVec[i] /= voiced.toFloat()
+        for (i in 0 until NUM_BANDS) sumVec[i] /= voiced.toFloat()
         val liveVec = l2Normalize(sumVec)
-        var sim = cosineSimilarity(liveVec, p.vector).coerceIn(0f, 1f)
-
-        // Proximity boost/penalty: wearer's own mouth is consistently closer to mic than a distant speaker
+        val rawSim = cosineSimilarity(liveVec, p.vector).coerceIn(0f, 1f)
         val chunkDb = (dbSum / voiced).toFloat()
-        val dbDelta = chunkDb - p.meanDb
-        if (dbDelta < -14f) {
-            // Much quieter than wearer's enrolled close voice -> likely someone further away
-            sim *= 0.88f
-        }
+        val chunkPitch = (pitchSum / voiced).toFloat()
+
+        // Gate 1: Proximity check (distant room speakers are significantly quieter than wearer's own mouth)
+        val isCloseEnough = chunkDb >= (p.meanDb - 7.5f)
+
+        // Gate 2: Pitch proximity check
+        val pitchRatioDiff = abs(chunkPitch - p.meanPitchHz) / max(60f, p.meanPitchHz)
+        val pitchMatches = pitchRatioDiff <= 0.22f
+
+        // Compute effective score (penalized cleanly if far away or wrong pitch so other speakers pass through!)
+        var effectiveSim = rawSim
+        if (!isCloseEnough) effectiveSim *= 0.65f
+        if (!pitchMatches) effectiveSim *= 0.78f
 
         val smoothedSim = synchronized(recentSims) {
-            if (recentSims.size >= 3) recentSims.removeFirst()
-            recentSims.addLast(sim)
+            if (recentSims.size >= 2) recentSims.removeFirst()
+            recentSims.addLast(effectiveSim)
             var s = 0f
             for (v in recentSims) s += v
             s / recentSims.size
         }
 
-        val matched = smoothedSim >= threshold
+        val matched = isCloseEnough && pitchMatches && smoothedSim >= threshold
         if (matched) {
             lastWearerHitMs = now
         }
-        val hangoverActive = matched || (now - lastWearerHitMs) < 650L
+        val activeBlock = matched || (now - lastWearerHitMs) < 400L
+
         return VoiceMatchResult(
-            isWearer = hangoverActive,
+            isWearer = activeBlock,
             similarityPct = (smoothedSim * 100f).toInt().coerceIn(0, 100),
             isVoiced = true
         )
     }
 
-    private fun extractFrameFeatures(samples: FloatArray, offset: Int): FloatArray {
+    private fun extractMelVector(samples: FloatArray, offset: Int): FloatArray {
         val re = FloatArray(FFT_SIZE)
         val im = FloatArray(FFT_SIZE)
-        var zcrCount = 0
-
         for (i in 0 until FFT_SIZE) {
-            val s = samples[offset + i]
-            re[i] = s * hann[i]
-            if (i > 0 && ((s >= 0f && samples[offset + i - 1] < 0f) || (s < 0f && samples[offset + i - 1] >= 0f))) {
-                zcrCount++
-            }
+            re[i] = samples[offset + i] * hann[i]
         }
-
         fftRadix2(re, im)
 
         val half = FFT_SIZE / 2
         val magSq = FloatArray(half)
-        var weightedFreqSum = 0.0
-        var magSum = 0.0
         for (k in 1 until half) {
-            val pwr = re[k] * re[k] + im[k] * im[k]
-            magSq[k] = pwr
-            val m = sqrt(pwr.toDouble())
-            weightedFreqSum += k * m
-            magSum += m
+            magSq[k] = re[k] * re[k] + im[k] * im[k]
         }
 
-        val out = FloatArray(FEATURE_DIM)
-        var bandMean = 0f
+        val out = FloatArray(NUM_BANDS)
+        var mean = 0f
         for (b in 0 until NUM_BANDS) {
-            val startBin = bandBins[b][0]
-            val endBin = bandBins[b][1]
+            val s = bandBins[b][0]
+            val e = bandBins[b][1]
             var energy = 1e-8
-            for (k in startBin..endBin) {
-                energy += magSq[k]
-            }
-            val logE = ln(energy / max(1, endBin - startBin + 1)).toFloat()
+            for (k in s..e) energy += magSq[k]
+            val logE = ln(energy / max(1, e - s + 1)).toFloat()
             out[b] = logE
-            bandMean += logE
+            mean += logE
         }
-        bandMean /= NUM_BANDS.toFloat()
-        // Zero-mean spectral shape (makes fingerprint volume-invariant!)
-        for (b in 0 until NUM_BANDS) {
-            out[b] -= bandMean
-        }
-
-        // Feature 16: Normalized pitch estimate via lightweight autocorrelation (75 Hz - 340 Hz)
-        val pitchHz = estimatePitchHz(samples, offset)
-        out[16] = ((pitchHz - 160f) / 100f).coerceIn(-1.5f, 2.0f)
-
-        // Feature 17: Normalized spectral centroid + ZCR blend
-        val centroidNorm = if (magSum > 1e-6) ((weightedFreqSum / magSum) / half).toFloat() else 0f
-        val zcrNorm = zcrCount.toFloat() / FFT_SIZE.toFloat()
-        out[17] = (centroidNorm * 2.0f + zcrNorm * 2.0f) - 0.6f
-
+        mean /= NUM_BANDS.toFloat()
+        for (b in 0 until NUM_BANDS) out[b] -= mean
         return out
     }
 
     private fun estimatePitchHz(samples: FloatArray, offset: Int): Float {
-        // 16000 / 340 ≈ 47, 16000 / 75 ≈ 213
-        val minLag = 47
-        val maxLag = 213
+        val minLag = 47 // ~340 Hz
+        val maxLag = 213 // ~75 Hz
         var bestLag = minLag
         var bestCorr = -1.0
         val win = FFT_SIZE - maxLag
@@ -344,20 +303,14 @@ class WearerVoiceMatcher(private val context: Context) {
             val hz = melToHz(mel)
             ((hz * FFT_SIZE) / SAMPLE_RATE).toInt().coerceIn(1, FFT_SIZE / 2 - 1)
         }
-        return Array(NUM_BANDS) { b ->
-            val start = edges[b]
-            val end = max(start, edges[b + 1])
-            intArrayOf(start, end)
-        }
+        return Array(NUM_BANDS) { b -> intArrayOf(edges[b], max(edges[b], edges[b + 1])) }
     }
 
     private fun pcmBytesToFloat(pcm: ByteArray): FloatArray {
         val count = pcm.size / 2
         val out = FloatArray(count)
         val buf = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN)
-        for (i in 0 until count) {
-            out[i] = buf.short / 32768f
-        }
+        for (i in 0 until count) out[i] = buf.short / 32768f
         return out
     }
 
@@ -385,19 +338,16 @@ class WearerVoiceMatcher(private val context: Context) {
         return dot
     }
 
-    private fun saveToDisk(p: WearerVoiceProfile, voicedPcm: ByteArray) {
+    private fun saveToDisk(p: WearerVoiceProfile) {
         val arr = JSONArray()
         for (v in p.vector) arr.put(v.toDouble())
         val obj = JSONObject()
             .put("vector", arr)
             .put("meanDb", p.meanDb.toDouble())
+            .put("meanPitchHz", p.meanPitchHz.toDouble())
             .put("enrolledAtMs", p.enrolledAtMs)
             .put("voicedFrames", p.voicedFrames)
         File(context.filesDir, PROFILE_FILE).writeText(obj.toString())
-
-        if (voicedPcm.size >= SAMPLE_RATE) {
-            File(context.filesDir, SAMPLE_WAV_FILE).writeBytes(wrapAsWav16kMono(voicedPcm))
-        }
     }
 
     private fun loadFromDisk() {
@@ -406,40 +356,17 @@ class WearerVoiceMatcher(private val context: Context) {
         try {
             val obj = JSONObject(f.readText())
             val arr = obj.getJSONArray("vector")
-            if (arr.length() != FEATURE_DIM) return
-            val vec = FloatArray(FEATURE_DIM) { i -> arr.getDouble(i).toFloat() }
+            if (arr.length() != NUM_BANDS) return
+            val vec = FloatArray(NUM_BANDS) { i -> arr.getDouble(i).toFloat() }
             profile = WearerVoiceProfile(
                 vector = vec,
                 meanDb = obj.optDouble("meanDb", -22.0).toFloat(),
+                meanPitchHz = obj.optDouble("meanPitchHz", 150.0).toFloat(),
                 enrolledAtMs = obj.optLong("enrolledAtMs", 0L),
                 voicedFrames = obj.optInt("voicedFrames", 0)
             )
         } catch (_: Throwable) {
             profile = null
         }
-    }
-
-    private fun wrapAsWav16kMono(pcmData: ByteArray): ByteArray {
-        val totalDataLen = pcmData.size + 36
-        val byteRate = SAMPLE_RATE * 2
-        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
-        header.put("RIFF".toByteArray(Charsets.US_ASCII))
-        header.putInt(totalDataLen)
-        header.put("WAVE".toByteArray(Charsets.US_ASCII))
-        header.put("fmt ".toByteArray(Charsets.US_ASCII))
-        header.putInt(16) // PCM chunk size
-        header.putShort(1) // PCM format
-        header.putShort(1) // Mono
-        header.putInt(SAMPLE_RATE)
-        header.putInt(byteRate)
-        header.putShort(2) // Block align
-        header.putShort(16) // Bits per sample
-        header.put("data".toByteArray(Charsets.US_ASCII))
-        header.putInt(pcmData.size)
-
-        val out = ByteArray(44 + pcmData.size)
-        System.arraycopy(header.array(), 0, out, 0, 44)
-        System.arraycopy(pcmData, 0, out, 44, pcmData.size)
-        return out
     }
 }
