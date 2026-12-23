@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="WhisperGlass — Telefon kamerası, mikrofon ve Bluetooth kulaklık ile ultra düşük gecikmeli canlı çeviri ve kulak arkası prompter sistemi." />
+  <meta name="theme-color" content="#0C0D0F" />
+  <title>WhisperGlass — Canlı Gözlük & Kulak Arkası Prompter</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Optical Telemetry Header -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-reticle" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <rect x="2.5" y="7" width="8.5" height="10" rx="2.5"></rect>
+            <rect x="13" y="7" width="8.5" height="10" rx="2.5"></rect>
+            <path d="M11 11.5h2"></path>
+            <circle cx="6.75" cy="12" r="1.2" fill="currentColor" stroke="none"></circle>
+          </svg>
+        </span>
+        <div>
+          <h1 class="brand-title">WhisperGlass</h1>
+          <p class="brand-sub">Kulak Arkası Canlı Çeviri &amp; Yönelim Filtreli Prompter</p>
+        </div>
+      </div>
+
+      <div class="telemetry-strip" aria-label="Canlı Sistem Telemetrisi">
+        <div class="telemetry-cell">
+          <span class="telemetry-label">DURUM</span>
+          <span class="status-chip" id="statusChip" data-state="idle">
+            <span class="status-dot"></span>
+            <span id="statusText">Hazır</span>
+          </span>
+        </div>
+        <div class="telemetry-cell">
+          <span class="telemetry-label">GECİKME</span>
+          <span class="telemetry-val mono" id="latencyVal">-- ms</span>
+        </div>
+        <div class="telemetry-cell">
+          <span class="telemetry-label">SES EŞİĞİ</span>
+          <span class="telemetry-val mono" id="dbVal">-72 dB</span>
+        </div>
+        <div class="telemetry-cell hide-sm">
+          <span class="telemetry-label">KAMERA</span>
+          <span class="telemetry-val mono" id="camStatVal">KAPALI</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Optical Workstation Grid -->
+    <main class="workspace">
+      <!-- LEFT COLUMN: Viewfinder, Controls, Live Stream & Simulator -->
+      <section class="stage-col" aria-label="Canlı Gözlük Görünümü ve Akış">
+        <!-- Optical POV Viewfinder -->
+        <div class="viewfinder-card" id="viewfinderCard">
+          <div class="viewfinder-viewport">
+            <video id="cameraVideo" playsinline autoplay muted></video>
+
+            <!-- Standby / Audio-only HUD Canvas -->
+            <div class="viewfinder-standby" id="viewfinderStandby">
+              <div class="reticle-frame" aria-hidden="true">
+                <span class="corner tl"></span>
+                <span class="corner tr"></span>
+                <span class="corner bl"></span>
+                <span class="corner br"></span>
+              </div>
+              <p class="standby-title" id="standbyTitle">Optik Görüş Beklemede</p>
+              <p class="standby-desc" id="standbyDesc">
+                Canlı oturumu başlattığınızda telefonun arka kamerası göz hizası (POV) olarak bağlam ve göz teması tarar.
+              </p>
+            </div>
+
+            <!-- Top HUD Overlay -->
+            <div class="hud-top">
+              <div class="hud-tags">
+                <span class="hud-tag" id="hudModeBadge">MOD: PROMPTER</span>
+                <span class="hud-tag" id="hudGateBadge" data-gate="idle">FİLTRE: BEKLEMEDE</span>
+              </div>
+              <div class="hud-cam-actions">
+                <button type="button" class="icon-btn" id="toggleCameraBtn" title="Kamerayı Aç / Kapat" aria-pressed="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M23 7l-7 5 7 5V7z"></path>
+                    <rect x="1" y="5" width="15" height="14" rx="2"></rect>
+                  </svg>
+                  <span id="toggleCameraLabel">Kamera Açık</span>
+                </button>
+                <button type="button" class="icon-btn" id="flipCameraBtn" title="Ön / Arka Kamera Değiştir">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M17 2l4 4-4 4"></path>
+                    <path d="M3 11v-1a4 4 0 0 1 4-4h14"></path>
+                    <path d="M7 22l-4-4 4-4"></path>
+                    <path d="M21 13v1a4 4 0 0 1-4 4H3"></path>
+                  </svg>
+                  <span>Çevir</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Live Ear-Whisper HUD Ribbon -->
+            <div class="hud-bottom">
+              <div class="whisper-hud" id="whisperHud" data-active="false">
+                <div class="whisper-hud-meta">
+                  <span class="whisper-label" id="whisperHudLabel">KULAK FISILTISI</span>
+                  <span class="whisper-meta-right mono" id="whisperHudMeta">Sessiz · Dinleniyor</span>
+                </div>
+                <p class="whisper-text" id="whisperHudText">
+                  Ortam dinlenmeye hazır. Soru size yöneltildiğinde veya yabancı konuşma algılandığında kısa fısıltı burada ve kulaklığınızda belirir.
+                </p>
+              </div>
+
+              <!-- Acoustic Level & Noise Gate Bar -->
+              <div class="meter-row" aria-label="Mikrofon seviyesi ve gürültü kapısı">
+                <span class="meter-tag mono" id="meterStateTag">MİK</span>
+                <div class="meter-track">
+                  <div class="meter-fill" id="meterFill"></div>
+                  <div class="meter-gate-marker" id="meterGateMarker" title="Gürültü Kapısı Eşiği"></div>
+                </div>
+                <span class="meter-db mono" id="meterDbLabel">-72 dB</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Primary Tactile Hardware Controls -->
+          <div class="controls-bar">
+            <button type="button" class="btn-primary" id="startStopBtn" data-running="false">
+              <span class="btn-dot" aria-hidden="true"></span>
+              <span id="startStopLabel">Canlı Oturumu Başlat</span>
+            </button>
+
+            <button type="button" class="btn-duck" id="wearerSpeakBtn" aria-pressed="false" title="Siz konuşurken basılı tutun veya kilitleyin (Boşluk tuşu)">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                <line x1="12" y1="19" x2="12" y2="23"></line>
+              </svg>
+              <span id="wearerSpeakLabel">Ben Konuşuyorum</span>
+            </button>
+
+            <button type="button" class="btn-secondary" id="snapTranslateBtn" title="Kameradaki metni/sahneyi hemen oku ve çevir">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M3 9V6a2 2 0 0 1 2-2h3"></path>
+                <path d="M21 9V6a2 2 0 0 0-2-2h-3"></path>
+                <path d="M3 15v3a2 2 0 0 0 2 2h3"></path>
+                <path d="M21 15v3a2 2 0 0 1-2 2h-3"></path>
+              </svg>
+              <span>Bunu Çevir</span>
+            </button>
+
+            <button type="button" class="btn-icon-only" id="muteMicBtn" aria-pressed="false" title="Mikrofonu Sessize Al">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" id="muteMicIcon">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+              </svg>
+            </button>
+
+            <div class="volume-inline" title="Kulaklık Fısıltı Ses Seviyesi">
+              <span class="vol-label mono">SES</span>
+              <input type="range" id="volumeSlider" min="0" max="150" value="85" aria-label="Fısıltı ses seviyesi" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Lower Workspace Tabs: Live Stream | Addressee Gate Simulator | System Prompt -->
+        <div class="panel-card">
+          <div class="tab-bar" role="tablist">
+            <button type="button" class="tab-btn" role="tab" aria-selected="true" data-tab="simulator" id="tabSimulator">
+              Bana mı Soruldu? Simülatör
+            </button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="stream" id="tabStream">
+              Canlı Akış &amp; Kayıt
+            </button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="prompt" id="tabPrompt">
+              Kulak Arkası Prompt
+            </button>
+          </div>
+
+          <!-- TAB 1: Interactive Addressee Gate Simulator -->
+          <div class="tab-panel" id="panelSimulator" role="tabpanel">
+            <div class="sim-header">
+              <div>
+                <h2 class="panel-heading">4 Katmanlı Yönelim Filtresi Testi</h2>
+                <p class="panel-sub">
+                  API anahtarı girmeden, sistemin gerçek ortamda hangi konuşmada <strong>fısıldayıp</strong> hangisinde <strong>sessiz kaldığını</strong> test edin.
+                </p>
+              </div>
+              <label class="inline-toggle">
+                <input type="checkbox" id="simVoiceToggle" checked />
+                <span>Demo fısıltıyı seslendir</span>
+              </label>
+            </div>
+
+            <div class="sim-grid" id="simScenarioGrid"></div>
+
+            <div class="gate-inspector" id="gateInspector">
+              <div class="gate-inspector-head">
+                <span class="mono gate-verdict" id="gateVerdictBadge">SENARYO SEÇİN</span>
+                <span class="mono gate-confidence" id="gateConfidenceVal">Yönelim Skoru: --</span>
+              </div>
+              <p class="gate-ambient" id="gateAmbientText">
+                Yukarıdaki bir senaryoya tıklayarak akustik + görsel + hitap taramasının nasıl karar verdiğini görün.
+              </p>
+              <div class="gate-signals">
+                <div class="signal-box">
+                  <span class="signal-title">GÖRSEL TARAMA (KAMERA)</span>
+                  <span class="signal-val" id="gateVisualText">—</span>
+                </div>
+                <div class="signal-box">
+                  <span class="signal-title">AKUSTİK &amp; HİTAP TARAMA</span>
+                  <span class="signal-val" id="gateAcousticText">—</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 2: Live Stream Transcript & Logs -->
+          <div class="tab-panel hidden" id="panelStream" role="tabpanel">
+            <div class="stream-header">
+              <h2 class="panel-heading">Ortam &amp; Kulaklık Fısıltı Akışı</h2>
+              <div class="stream-actions">
+                <span class="mono token-stat" id="tokenUsageStat">Token: --</span>
+                <button type="button" class="btn-ghost" id="clearFeedBtn">Temizle</button>
+              </div>
+            </div>
+
+            <div class="transcript-feed" id="transcriptFeed">
+              <div class="feed-empty">
+                Canlı oturum başladığında duyulan ortam konuşmaları ve kulaklığa fısıldanan çeviri/cevaplar burada listelenir.
+              </div>
+            </div>
+
+            <details class="sys-log-drawer">
+              <summary class="mono">Teknik Bağlantı Günlüğü (<span id="logCount">0</span>)</summary>
+              <div class="sys-log-list mono" id="sysLogList"></div>
+            </details>
+          </div>
+
+          <!-- TAB 3: Live System Prompt Inspector -->
+          <div class="tab-panel hidden" id="panelPrompt" role="tabpanel">
+            <div class="stream-header">
+              <div>
+                <h2 class="panel-heading">Aktif Kulak Arkası Sistem Talimatı</h2>
+                <p class="panel-sub">Sağdaki mod, isim ve hassasiyet ayarları değiştikçe canlı güncellenir.</p>
+              </div>
+              <button type="button" class="btn-ghost" id="copyPromptBtn">Promptu Kopyala</button>
+            </div>
+            <pre class="prompt-preview mono" id="promptPreview"></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT COLUMN: Precision Control Deck -->
+      <aside class="deck-col" aria-label="Sistem Ayarları ve Bağlantı">
+        <!-- 1. Mode Selector -->
+        <section class="deck-card">
+          <div class="deck-card-head">
+            <h2 class="deck-title">1. Çalışma Modu</h2>
+            <span class="deck-hint mono">ANLIK GEÇİŞ</span>
+          </div>
+          <div class="mode-list" id="modeSelector"></div>
+        </section>
+
+        <!-- 2. Wearer Profile & Languages -->
+        <section class="deck-card">
+          <div class="deck-card-head">
+            <h2 class="deck-title">2. Kullanıcı &amp; Çeviri Profili</h2>
+          </div>
+
+          <div class="field-row two-col">
+            <div class="field">
+              <label for="wearerNameInput">Adın (Hitap Taraması)</label>
+              <input type="text" id="wearerNameInput" value="Kullanıcı" placeholder="Örn: Ahmet" />
+            </div>
+            <div class="field">
+              <label for="wearerAliasesInput">Diğer Hitaplar</label>
+              <input type="text" id="wearerAliasesInput" placeholder="Örn: Hocam, Bey, Abi" />
+            </div>
+          </div>
+
+          <div class="field-row two-col">
+            <div class="field">
+              <label for="nativeLangSelect">Kulağa Fısıltı Dili</label>
+              <select id="nativeLangSelect">
+                <option value="Türkçe" selected>Türkçe</option>
+                <option value="İngilizce">İngilizce</option>
+                <option value="Almanca">Almanca</option>
+                <option value="Fransızca">Fransızca</option>
+                <option value="İspanyolca">İspanyolca</option>
+                <option value="Arapça">Arapça</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="foreignLangSelect">Ortam / Yabancı Dil</label>
+              <select id="foreignLangSelect">
+                <option value="Otomatik (Tüm Diller)" selected>Otomatik (70+ Dil)</option>
+                <option value="İngilizce">İngilizce</option>
+                <option value="Almanca">Almanca</option>
+                <option value="Fransızca">Fransızca</option>
+                <option value="İspanyolca">İspanyolca</option>
+                <option value="İtalyanca">İtalyanca</option>
+                <option value="Rusça">Rusça</option>
+                <option value="Japonca">Japonca</option>
+                <option value="Arapça">Arapça</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="contextNoteInput">Aktif Ortam / Rol Notu (Opsiyonel)</label>
+            <textarea id="contextNoteInput" rows="2" placeholder="Örn: Uluslararası ürün toplantısındayım, mobil geliştiriciyim. Kısa teknik yanıtlar öner."></textarea>
+          </div>
+
+          <label class="switch-row">
+            <span>
+              <strong>Hazır cevabı karşı dilde fısılda</strong>
+              <small>Soru İngilizceyse önereceği cevabı direkt İngilizce fısıldar</small>
+            </span>
+            <input type="checkbox" id="replyInForeignToggle" checked />
+          </label>
+        </section>
+
+        <!-- 3. Addressee Gate & Hardware Tuning -->
+        <section class="deck-card">
+          <div class="deck-card-head">
+            <h2 class="deck-title">3. "Bana mı Soruldu?" &amp; Donanım</h2>
+          </div>
+
+          <div class="field">
+            <label for="sensitivitySelect">Yönelim Filtresi Hassasiyeti</label>
+            <select id="sensitivitySelect">
+              <option value="strict">Sıkı — Yalnızca kesin hitap / göz teması</option>
+              <option value="balanced" selected>Dengeli — Önerilen günlük &amp; toplantı ayarı</option>
+              <option value="open">Hassas — Yakın tüm yabancı konuşmaları yakala</option>
+            </select>
+          </div>
+
+          <label class="switch-row">
+            <span>
+              <strong>Native Proactive Audio</strong>
+              <small>Gemini Live alakasız ortam sesinde sıfır ses üretir</small>
+            </span>
+            <input type="checkbox" id="proactiveAudioToggle" checked />
+          </label>
+
+          <div class="field">
+            <div class="range-head">
+              <label for="noiseGateSlider">Akustik Gürültü Kapısı</label>
+              <span class="mono" id="noiseGateVal">-46 dB</span>
+            </div>
+            <input type="range" id="noiseGateSlider" min="-64" max="-24" value="-46" />
+          </div>
+
+          <div class="field-row two-col">
+            <div class="field">
+              <label for="cameraFpsSelect">Kamera Tarama Hızı</label>
+              <select id="cameraFpsSelect">
+                <option value="0.5">0.5 FPS (Düşük Maliyet)</option>
+                <option value="1" selected>1.0 FPS (Önerilen POV)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="voiceSelect">Fısıltı Sesi</label>
+              <select id="voiceSelect"></select>
+            </div>
+          </div>
+
+          <label class="switch-row">
+            <span>
+              <strong>Sahne Farkı Tasarrufu</strong>
+              <small>Görüntü sabitken gereksiz kare gönderimini atlar</small>
+            </span>
+            <input type="checkbox" id="sceneDiffToggle" checked />
+          </label>
+
+          <div class="field-row two-col device-row">
+            <div class="field">
+              <label for="micDeviceSelect">Mikrofon Girişi</label>
+              <select id="micDeviceSelect">
+                <option value="">Varsayılan Mikrofon</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="speakerDeviceSelect">Kulaklık Çıkışı</label>
+              <select id="speakerDeviceSelect">
+                <option value="">Varsayılan Çıkış (Bluetooth)</option>
+              </select>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. Gemini Live API Connection -->
+        <section class="deck-card">
+          <div class="deck-card-head">
+            <h2 class="deck-title">4. Gemini Live API Bağlantısı</h2>
+            <span class="deck-hint mono">WSS DIRECT</span>
+          </div>
+
+          <div class="field">
+            <label for="apiKeyInput">Gemini API Anahtarı</label>
+            <div class="key-input-wrap">
+              <input type="password" id="apiKeyInput" autocomplete="off" placeholder="AIza... (Google AI Studio)" />
+              <button type="button" class="btn-ghost btn-xs" id="toggleKeyVisBtn">Göster</button>
+            </div>
+            <p class="field-note">
+              Anahtarınız yalnızca tarayıcınızdan doğrudan Google Gemini Live WebSocket ucuna gider; başka sunucuya gönderilmez.
+            </p>
+          </div>
+
+          <div class="field-row two-col">
+            <div class="field">
+              <label for="modelSelect">Canlı Model</label>
+              <select id="modelSelect"></select>
+            </div>
+            <div class="field">
+              <label for="apiVersionSelect">API Sürümü</label>
+              <select id="apiVersionSelect">
+                <option value="v1beta" selected>v1beta (GA / Önerilen)</option>
+                <option value="v1alpha">v1alpha (Deneysel)</option>
+              </select>
+            </div>
+          </div>
+
+          <label class="inline-toggle">
+            <input type="checkbox" id="rememberKeyToggle" />
+            <span>Bu tarayıcı oturumunda hatırla (sessionStorage)</span>
+          </label>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

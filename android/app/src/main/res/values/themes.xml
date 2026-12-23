@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.WhisperGlass" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/wg_amber</item>
+        <item name="colorOnPrimary">@color/wg_amber_dark</item>
+        <item name="colorSurface">@color/wg_surface</item>
+        <item name="colorOnSurface">@color/wg_text_primary</item>
+        <item name="android:colorBackground">@color/wg_canvas</item>
+        <item name="android:statusBarColor">@color/wg_canvas</item>
+        <item name="android:navigationBarColor">@color/wg_canvas</item>
+    </style>
+</resources>

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="wg_canvas">#0C0D0F</color>
+    <color name="wg_surface">#14161A</color>
+    <color name="wg_elevated">#1C1F26</color>
+    <color name="wg_inset">#101216</color>
+    <color name="wg_border">#262A33</color>
+    <color name="wg_text_primary">#F2F0EB</color>
+    <color name="wg_text_secondary">#989FA9</color>
+    <color name="wg_text_muted">#676E78</color>
+    <color name="wg_amber">#E5A93C</color>
+    <color name="wg_amber_dark">#14110A</color>
+    <color name="wg_emerald">#34C77B</color>
+    <color name="wg_crimson">#E05252</color>
+</resources>
