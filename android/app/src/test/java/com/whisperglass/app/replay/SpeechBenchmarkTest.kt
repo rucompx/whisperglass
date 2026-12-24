@@ -1,6 +1,7 @@
 package com.whisperglass.app.replay
 
 import com.whisperglass.app.audio.Endpointing
+import com.whisperglass.app.audio.SpeakerTracker
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assume.assumeTrue
@@ -69,9 +70,10 @@ class SpeechBenchmarkTest {
     }
 
     /** WG_BENCH_VARIANT compares sentence-end settings, for example "holdMs=600,softPauseFrames=11". */
+    private val v: Map<String, Int> = (System.getenv("WG_BENCH_VARIANT") ?: "").split(",").filter { "=" in it }
+        .associate { it.substringBefore("=").trim() to it.substringAfter("=").trim().toInt() }
+
     private fun variant(): Endpointing {
-        val v = (System.getenv("WG_BENCH_VARIANT") ?: "").split(",").filter { "=" in it }
-            .associate { it.substringBefore("=").trim() to it.substringAfter("=").trim().toInt() }
         val d = Endpointing()
         return Endpointing(
             endSilenceFrames = v["endSilenceFrames"] ?: d.endSilenceFrames,
@@ -105,7 +107,7 @@ class SpeechBenchmarkTest {
             val all = FloatArray(at)
             var o = 0
             for (a in audio) { System.arraycopy(a, 0, all, o, a.size); o += a.size }
-            val sent = ReplayHarness(workDir = tmp.newFolder("spk$g")).use { it.replayLive(all) }
+            val sent = ReplayHarness(workDir = tmp.newFolder("spk$g"), speakers = tracker()).use { it.replayLive(all) }
             groups++
             // The first clip with a number decides which person the number stands for.
             val owner = HashMap<Int, Int>()
@@ -123,6 +125,9 @@ class SpeechBenchmarkTest {
             .put("groups", groups).put("numbers", numbers)
     }
 
+    private fun tracker(): SpeakerTracker =
+        if ("join" in v) SpeakerTracker(v.getValue("join") / 100f, v.getValue("short") / 100f) else SpeakerTracker()
+
     private class Tally {
         var total = 0
         var wrong = 0
@@ -138,7 +143,7 @@ class SpeechBenchmarkTest {
         list.forEachObject { v ->
             ReplayHarness(workDir = tmp.newFolder("v" + v.getString("id"))).use { h ->
                 fun wav(name: String) = WavIo.read16kMono(File(dir, name))
-                if (!h.enroll(wav(v.getString("enroll")), replaceExisting = true)) {
+                if (!h.enroll(wav(v.getString("enroll")), replaceExisting = true, sameFilters = v["sameFilters"] == 1)) {
                     enrollFailed++
                     return@forEachObject
                 }

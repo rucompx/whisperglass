@@ -80,7 +80,8 @@ class SpeechSegmentPipeline(
         Thread(r, "WhisperNeuralVerify").apply { priority = Thread.NORM_PRIORITY }
     },
     private val endpointing: Endpointing = Endpointing(),
-    private val onBacklogDropped: (droppedMs: Int) -> Unit = {}
+    private val onBacklogDropped: (droppedMs: Int) -> Unit = {},
+    private val speakers: SpeakerTracker = SpeakerTracker()
 ) {
     companion object {
         private const val SAMPLE_RATE = 16000
@@ -112,7 +113,6 @@ class SpeechSegmentPipeline(
 
     private val running = AtomicBoolean(false)
     private val seqGen = AtomicLong(0L)
-    private val speakers = SpeakerTracker()
 
     /** False = every piece leaves at once and alone. The replay corpus uses it to count the raw pieces. */
     @Volatile var joinPieces: Boolean = true

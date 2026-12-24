@@ -82,6 +82,9 @@ if v:
     print(f"\nEnrollment failed for {v['enrollFailed']} voice(s).")
     own, oth = np.array(v["own"]["sims"]), np.array(v["others"]["sims"])
     print(f"\nSimilarity: own median {np.median(own):.0f} (p10 {np.percentile(own, 10):.0f}), others median {np.median(oth):.0f} (p90 {np.percentile(oth, 90):.0f}, max {oth.max():.0f}).")
+    print("\n| Threshold | Own voice that leaks | Other people muted |\n|---|---|---|")
+    for t in (30, 35, 38, 40, 42, 45, 50):
+        print(f"| {t} | {100 * np.mean(own < t):.1f}% | {100 * np.mean(oth >= t):.1f}% |")
     best = min(range(15, 75), key=lambda t: np.mean(own < t) + np.mean(oth >= t))
     print(f"Best single threshold: {best} (own missed {100 * np.mean(own < best):.1f}%, others muted {100 * np.mean(oth >= best):.1f}%).")
 

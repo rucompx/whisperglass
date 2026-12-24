@@ -39,9 +39,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [clean, pauses, far_noise, dialog, voices]
-        # Add a line to compare sentence-end settings, for example 'holdMs=700,softPauseFrames=11'.
-        variant: ['']
+        part: [clean, pauses, far_noise, dialog]
+        # Settings to compare. The empty one is what the app uses.
+        variant: ['', 'holdMs=544', 'softPauseFrames=11,lateFrames=250,latePauseFrames=5,hardMaxFrames=375']
+        include:
+          - { part: voices, variant: '' }
+          - { part: voices, variant: 'sameFilters=1,join=48,short=38' }
+          - { part: voices, variant: 'sameFilters=1,join=52,short=42' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4

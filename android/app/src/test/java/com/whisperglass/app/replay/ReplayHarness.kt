@@ -4,6 +4,7 @@ import com.whisperglass.app.audio.Endpointing
 import com.whisperglass.app.audio.NeuralSpeakerVerifier
 import com.whisperglass.app.audio.NeuralSpeechEnhancer
 import com.whisperglass.app.audio.SileroVadEngine
+import com.whisperglass.app.audio.SpeakerTracker
 import com.whisperglass.app.audio.SpeechSegmentPipeline
 import java.io.File
 import java.util.concurrent.Executor
@@ -52,7 +53,8 @@ class SentClip(
 class ReplayHarness(
     workDir: File,
     modelsDir: File = File("src/main/assets/models"),
-    endpointing: Endpointing = Endpointing()
+    endpointing: Endpointing = Endpointing(),
+    speakers: SpeakerTracker = SpeakerTracker()
 ) : AutoCloseable {
 
     companion object {
@@ -94,7 +96,8 @@ class ReplayHarness(
         onQueueDepthChanged = { },
         clock = { audioClockMs },
         verifyExecutor = Executor { it.run() },
-        endpointing = endpointing
+        endpointing = endpointing,
+        speakers = speakers
     )
 
     var voiceMatchThreshold: Float
@@ -109,19 +112,21 @@ class ReplayHarness(
      * Enrolls the wearer from one recording, the way the in-app enrollment does:
      * 85 Hz HPF, Silero VAD speech frames only, no GTCRN, at most 3.36 s of speech.
      */
-    fun enroll(samples16k: FloatArray, replaceExisting: Boolean): Boolean {
+    fun enroll(samples16k: FloatArray, replaceExisting: Boolean, sameFilters: Boolean = false): Boolean {
         enrollVad.reset()
+        if (sameFilters) enhancer.reset()
+        val hpfAlpha = if (sameFilters) 0.946f else ENROLL_HPF_ALPHA
         val collected = ArrayList<FloatArray>(ENROLL_TARGET_FRAMES)
         var prevX = 0f
         var prevY = 0f
         var trailingSilence = 0
         var pos = 0
         while (pos + FRAME <= samples16k.size && collected.size < ENROLL_TARGET_FRAMES) {
-            val filtered = FloatArray(FRAME)
+            var filtered = FloatArray(FRAME)
             var sumSq = 0.0
             for (i in 0 until FRAME) {
                 val x = samples16k[pos + i]
-                val y = ENROLL_HPF_ALPHA * (prevY + x - prevX)
+                val y = hpfAlpha * (prevY + x - prevX)
                 prevX = x
                 prevY = y
                 filtered[i] = y
@@ -130,6 +135,7 @@ class ReplayHarness(
             pos += FRAME
             val rms = sqrt(sumSq / FRAME)
             val db = if (rms > 1e-6) (20.0 * log10(rms)).toInt().coerceIn(-72, 0) else -72
+            if (sameFilters) filtered = enhancer.processFrame512(filtered)
             val prob = enrollVad.processFrame(filtered)
             if (prob >= ENROLL_VAD_PROB && db >= ENROLL_MIN_DB) {
                 collected.add(filtered)
@@ -210,7 +216,7 @@ class ReplayHarness(
                 audioClockMs += FRAME_MS
                 pipeline.feedFrame512(frame)
                 val nowMs = pos / 16
-                if (pipeline.queueSize() > 0) idleSince = pos
+                if (pipeline.queueSize() > 0) idleSince = maxOf(idleSince, pos)
                 if (nowMs < freeAtMs) continue
                 val u = pipeline.pollNextUtterance(0) ?: continue
                 val pcm = java.nio.ByteBuffer.wrap(u.pcm16kBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
