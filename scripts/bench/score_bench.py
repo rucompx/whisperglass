@@ -16,9 +16,10 @@ import jiwer, sacrebleu
 
 DIR = sys.argv[1]
 data = json.load(open(os.path.join(DIR, "results.json"), encoding="utf-8"))
-asr = WhisperModel("large-v3-turbo", device="cpu", compute_type="int8", cpu_threads=os.cpu_count())
-MT = "Helsinki-NLP/opus-mt-tc-big-tr-en"
-tok, mt = MarianTokenizer.from_pretrained(MT), MarianMTModel.from_pretrained(MT)
+if data["items"]:
+    asr = WhisperModel("large-v3-turbo", device="cpu", compute_type="int8", cpu_threads=os.cpu_count())
+    MT = "Helsinki-NLP/opus-mt-tc-big-tr-en"
+    tok, mt = MarianTokenizer.from_pretrained(MT), MarianMTModel.from_pretrained(MT)
 
 
 def norm(s):
@@ -41,8 +42,9 @@ def translate(texts):
 
 
 print(f"## Speech benchmark: {data['version']}\n")
-print("| Scenario | Sentences | Words right | Translation (chrF) | Clips per sentence | Out of order | Wait after speech ends (median / p90) |")
-print("|---|---|---|---|---|---|---|")
+if data["items"]:
+    print("| Scenario | Sentences | Words right | Translation (chrF) | Clips per sentence | Out of order | Wait after speech ends (median / p90) |")
+    print("|---|---|---|---|---|---|---|")
 detail = []
 for sc in ("clean", "pauses", "far_noise", "dialog"):
     refs, hyps, ens, trs, clips, inv, waits = [], [], [], [], 0, 0, []
@@ -56,6 +58,8 @@ for sc in ("clean", "pauses", "far_noise", "dialog"):
         inv += it["outOfOrder"]
         waits += it["waitsMs"]
         detail.append((it["file"], [c["durationMs"] for c in it["clips"]], refs[-1], " | ".join(texts), trs[-1]))
+    if not refs:
+        continue
     n = sum(len(i["refs"]) for i in data["items"] if i["scenario"] == sc)
     wer = jiwer.wer(refs, hyps)
     chrf = sacrebleu.corpus_chrf(trs, [ens]).score
@@ -69,7 +73,7 @@ if s:
     print(f"| Too short to tell | {s['unknown']}/{s['clips']} |")
     print(f"| Numbers used for 3 people | {s['numbers'] / max(1, s['groups']):.1f} |")
 
-v = data["voices"]
+v = data.get("voices")
 if v:
     print("\n| Own-voice check | Result |\n|---|---|")
     for key, label in (("own", "Own voice that leaked to translation"), ("others", "Other people muted by mistake"), ("reply", "Other person muted when they answer the wearer")):

@@ -2,6 +2,7 @@ name: Speech benchmark
 
 # Real Turkish speech (FLEURS) and real voices (LibriSpeech) through the on-device chain.
 # It compares two versions of the app. It does not call Gemini and needs no key.
+# Every part runs on its own machine, so the whole benchmark takes as long as its slowest part.
 on:
   workflow_dispatch:
   pull_request:
@@ -16,21 +17,31 @@ permissions:
   contents: read
 
 jobs:
-  bench:
+  audio:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: bench-audio
+          key: bench-audio-${{ hashFiles('scripts/bench/make_bench.py') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          pip install -q numpy soundfile
+          python scripts/bench/make_bench.py bench-audio
+
+  bench:
+    needs: audio
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: default
-            variant: ''
-          - name: no-hold
-            variant: 'holdMs=544'
-          - name: longer-sentences
-            variant: 'softPauseFrames=11,lateFrames=250,latePauseFrames=5,hardMaxFrames=375'
-          - name: longer-sentences-hold-700
-            variant: 'holdMs=700,softPauseFrames=11,lateFrames=250,latePauseFrames=5,hardMaxFrames=375'
+        part: [clean, pauses, far_noise, dialog, voices]
+        # Add a line to compare sentence-end settings, for example 'holdMs=700,softPauseFrames=11'.
+        variant: ['']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -41,6 +52,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - uses: actions/cache/restore@v4
+        with:
+          path: bench-audio
+          key: bench-audio-${{ hashFiles('scripts/bench/make_bench.py') }}
+          fail-on-cache-miss: true
       - name: Install scoring tools
         run: |
           pip install -q torch --index-url https://download.pytorch.org/whl/cpu
@@ -49,13 +65,12 @@ jobs:
         with:
           path: ~/.cache/huggingface
           key: bench-models-v1
-      - name: Build the benchmark audio
-        run: python scripts/bench/make_bench.py "$RUNNER_TEMP/bench"
       - name: Run the on-device chain
         working-directory: android
         env:
-          WG_BENCH_DIR: ${{ runner.temp }}/bench
-          WG_BENCH_LABEL: ${{ matrix.name }} (${{ github.event.pull_request.head.sha || github.sha }})
+          WG_BENCH_DIR: ${{ github.workspace }}/bench-audio
+          WG_BENCH_PART: ${{ matrix.part }}
+          WG_BENCH_LABEL: ${{ matrix.variant || 'app settings' }}
           WG_BENCH_VARIANT: ${{ matrix.variant }}
         run: ./gradlew testDebugUnitTest --tests '*SpeechBenchmarkTest*' --no-daemon
       - name: Score
@@ -65,5 +80,5 @@ jobs:
           cat report.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: speech-benchmark-${{ matrix.name }}
+          name: speech-benchmark-${{ matrix.part }}-${{ strategy.job-index }}
           path: report.md

@@ -25,10 +25,13 @@ class SpeechBenchmarkTest {
         assumeTrue("WG_BENCH_DIR is not set", dir != null)
         val bench = JSONObject(File(dir, "bench.json").readText(Charsets.UTF_8))
         val out = File("build/reports/bench").apply { deleteRecursively(); mkdirs() }
+        // One scenario, or "voices". Empty = everything. CI gives each part its own machine.
+        val part = System.getenv("WG_BENCH_PART").orEmpty()
 
         val items = JSONArray()
         ReplayHarness(workDir = tmp.newFolder("speech"), endpointing = variant()).use { harness ->
             bench.getJSONArray("items").forEachObject { item ->
+                if (part.isNotEmpty() && item.getString("scenario") != part) return@forEachObject
                 val file = item.getString("file")
                 val refs = item.getJSONArray("refs")
                 val clips = harness.replayLive(WavIo.read16kMono(File(dir, file)))
@@ -57,7 +60,11 @@ class SpeechBenchmarkTest {
         }
 
         val result = JSONObject().put("version", System.getenv("WG_BENCH_LABEL") ?: "local")
-            .put("speakers", speakers(bench.getJSONArray("voices"), dir!!)).put("items", items).put("voices", voices(bench.getJSONArray("voices"), dir))
+            .put("items", items)
+        if (part.isEmpty() || part == "voices") {
+            result.put("speakers", speakers(bench.getJSONArray("voices"), dir!!))
+                .put("voices", voices(bench.getJSONArray("voices"), dir))
+        }
         File(out, "results.json").writeText(result.toString(), Charsets.UTF_8)
     }
 
