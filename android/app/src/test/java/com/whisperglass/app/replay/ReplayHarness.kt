@@ -27,6 +27,17 @@ data class ReplayResult(val audioMs: Int, val segments: List<ReplaySegment>) {
     val blocked: List<ReplaySegment> get() = segments.filter { it.blockedAsWearer }
 }
 
+/** One clip as the translator would get it, in sending order. */
+class SentClip(
+    val seqId: Long,
+    /** Audio position where the pipeline had the clip ready. */
+    val readyAtMs: Int,
+    /** Audio position where the (simulated) translator was free and took it. */
+    val sentAtMs: Int,
+    val durationMs: Int,
+    val samples: FloatArray
+)
+
 /**
  * Runs recorded audio through the real on-device chain, off-device and faster than real time:
  * 140 Hz HPF -> GTCRN -> Silero VAD -> Turkish SOV endpointing -> CAM++ own-voice check -> queue.
@@ -164,6 +175,51 @@ class ReplayHarness(
             pipeline.stop()
         }
         return ReplayResult(audioMs = samples16k.size / 16, segments = segments)
+    }
+
+    /**
+     * Replays one recording against a translator that is busy for a while after each clip, as on the phone:
+     * [modelMs] until the whisper starts, then the whisper plays for [playbackFactor] x the clip length.
+     */
+    fun replayLive(samples16k: FloatArray, modelMs: Int = 900, playbackFactor: Double = 0.8): List<SentClip> {
+        val sent = ArrayList<SentClip>()
+        val readyAt = ArrayDeque<Int>()
+        var freeAtMs = 0
+        var pos = 0
+        var depth = 0
+        pipeline.start()
+        try {
+            val tailEnd = samples16k.size + 90 * 16000
+            var idleSince = samples16k.size
+            while (pos < tailEnd && (pos < samples16k.size || pos - idleSince < 3 * 16000)) {
+                val frame = FloatArray(FRAME) { i -> if (pos + i < samples16k.size) samples16k[pos + i] else 0f }
+                pos += FRAME
+                audioClockMs += FRAME_MS
+                pipeline.feedFrame512(frame)
+                val nowMs = pos / 16
+                val size = pipeline.queueSize()
+                if (size > depth) readyAt.addLast(nowMs)
+                depth = size
+                if (size > 0) idleSince = pos
+                if (nowMs < freeAtMs) continue
+                val u = pipeline.pollNextUtterance(0) ?: continue
+                depth = pipeline.queueSize()
+                val pcm = java.nio.ByteBuffer.wrap(u.pcm16kBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                sent.add(
+                    SentClip(
+                        seqId = u.seqId,
+                        readyAtMs = readyAt.removeFirstOrNull() ?: nowMs,
+                        sentAtMs = nowMs,
+                        durationMs = u.durationMs,
+                        samples = FloatArray(pcm.remaining()) { pcm.get(it) / 32768f }
+                    )
+                )
+                freeAtMs = nowMs + modelMs + (u.durationMs * playbackFactor).toInt()
+            }
+        } finally {
+            pipeline.stop()
+        }
+        return sent
     }
 
     override fun close() {
