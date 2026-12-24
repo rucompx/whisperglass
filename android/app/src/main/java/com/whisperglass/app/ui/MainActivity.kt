@@ -158,15 +158,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun showWhatsNewDialog() {
         val message = """
-            • Conversations stay in order — Translations now follow the order in which people spoke. Loud speech no longer jumps ahead of quiet speech.
+            • Translation while people speak — In TR → EN mode the app no longer waits for the end of a sentence. It streams the speech to a live translation model.
 
-            • Broken sentences are joined — When a person pauses for a moment and goes on, the app translates the parts together.
+            • Better with fast speech and accents — The model hears the natural sound of the microphone, not the noise-filtered sound.
 
-            • It tells people apart — The transcript shows Speaker 1, Speaker 2 and so on. This happens on your phone, and no voice of another person is stored.
+            • Less delay — When translations pile up, the whisper plays a little faster until it has caught up.
 
-            • Less waiting — The next sentence is translated while the last whisper is still playing.
+            • Glasses LED — Silent audio from the server is not played, so the LED can turn off.
 
-            • Fewer people muted by mistake — The own-voice threshold is now 40%. If your own voice is translated, lower it in Settings.
+            • The modes "TR ↔ EN" and "Only When Addressed" still translate sentence by sentence.
         """.trimIndent()
 
         AlertDialog.Builder(this)

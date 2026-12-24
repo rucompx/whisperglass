@@ -1,10 +1,38 @@
-# WhisperGlass v2.6.0 — Technical Architecture
+# WhisperGlass v2.7.0 — Technical Architecture
 
 **WhisperGlass** (`com.whisperglass.app`) is an ultra-low-latency native Kotlin Android simultaneous translator for smart glasses and Bluetooth earpieces. It combines **three on-device ONNX neural models** with the **Gemini Live API (`BidiGenerateContent` WebSocket)** to whisper natural English translations of ambient Turkish speech while muting the wearer's own voice, filtering cafe/music noise, preserving long Turkish SOV sentences, surviving phone sleep/Doze mode, and keeping smart-glasses LEDs off during silence.
 
 ---
 
 ## 1. End-to-End Audio & Neural Pipeline
+
+There are two paths. The mode and the model decide which one runs:
+
+| | Live stream (default, TR → EN) | Single clips (TR ↔ EN, Only When Addressed, or a conversation model) |
+|---|---|---|
+| Model | `gemini-3.5-live-translate-preview` → `gemini-4-live-translate` | `gemini-live-1` → `gemini-4-live` → `gemini-2.5-flash-native-audio-preview-12-2025` |
+| Audio leaves the phone | At once, in 100 ms chunks | After the end of a sentence |
+| Sound | Microphone + slow volume correction | GTCRN-filtered, normalized clip |
+| Turns | None | `TurnTracker`, `TurnTranslationGate` |
+
+### 1a. Live stream
+
+```text
+[Mic 16 kHz] ──► [HPF + GTCRN + Silero VAD]  only decides: is someone speaking?
+     │           [CAM++ every ~1 s on the newest 1.5 s]  is it the wearer? (threshold + 0.05)
+     ▼
+[LiveStreamGate]  1 s of pre-roll, 8 s of room sound after the last speech, silence instead of the wearer,
+     │            up to 8 s kept while the connection is down
+     ▼
+[GeminiLiveClient.sendLiveAudio]  translationConfig: target "en", echoTargetLanguage = false (English stays silent)
+     ▼
+[NativeAudioEngine]  SilenceTrimmer (LED), catchUpSpeed 1.0–1.4x while whispers wait
+[LiveTranscript]     splits the endless text into lines, because the server sends no turn numbers
+```
+
+If no translation model is available, the client falls back to a conversation model and the clip path takes over in the same session.
+
+### 1b. Single clips
 
 ```text
 [Phone Far-Field Mic (16 kHz PCM, VOICE_RECOGNITION)]
@@ -78,6 +106,9 @@ Implemented in `WhisperForegroundService.kt`:
 | VAD | `android/app/src/main/java/com/whisperglass/app/audio/SileroVadEngine.kt` | Silero VAD v5 frame speech probability |
 | Speaker ID | `android/app/src/main/java/com/whisperglass/app/audio/NeuralSpeakerVerifier.kt` | Kaldi Fbank + CAM++ INT8 embedding & cosine verification |
 | Segmenter & Queue | `android/app/src/main/java/com/whisperglass/app/audio/SpeechSegmentPipeline.kt` | Turkish SOV clause endpointing, queue in order of speech, joining of broken sentences, distant speech normalization |
+| Live Stream | `android/app/src/main/java/com/whisperglass/app/audio/LiveStreamGate.kt` | What goes to a live translation model, and when |
+| Whisper Playback | `android/app/src/main/java/com/whisperglass/app/audio/WhisperPlayback.kt` | Drops silent server audio, speeds up waiting whispers |
+| Live Transcript | `android/app/src/main/java/com/whisperglass/app/service/LiveTranscript.kt` | Lines for a stream without turns |
 | Speakers Nearby | `android/app/src/main/java/com/whisperglass/app/audio/SpeakerTracker.kt` | Speaker numbers from CAM++ embeddings, in memory only |
 | Turn State | `android/app/src/main/java/com/whisperglass/app/network/TurnTracker.kt` | When the next clip may go out |
 | Enrollment | `android/app/src/main/java/com/whisperglass/app/audio/WearerVoiceEnrollmentSession.kt` | Auto-VAD bilingual voice enrollment & instant live voice test |

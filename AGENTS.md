@@ -26,7 +26,7 @@ This file gives any AI coding agent (Antigravity, Claude Code, Cursor, Codex, Gi
 whisperglass/
 ├── AGENTS.md                   # This agent handoff guide
 ├── CLAUDE.md                   # Pointer to AGENTS.md for Claude Code
-├── ARCHITECTURE.md             # Full v2.6.0 system & neural pipeline architecture
+├── ARCHITECTURE.md             # Full v2.7.0 system & neural pipeline architecture
 ├── README.md                   # User overview, APK download links & quick start
 ├── android/                    # Native Kotlin Android project (compileSdk 35, minSdk 26, JDK 17)
 │   ├── gradlew / gradlew.bat   # Portable Gradle 8.8 wrapper
@@ -43,6 +43,8 @@ whisperglass/
 │           │   ├── SileroVadEngine.kt               # Silero VAD v5 ONNX wrapper (512 samples + 64-sample context)
 │           │   ├── NeuralSpeakerVerifier.kt         # WeSpeaker CAM++ INT8 + exact Kaldi 80-bin Log-Mel Fbank + online learning
 │           │   ├── SpeechSegmentPipeline.kt         # Dual-stream pipeline, Turkish SOV clause endpointing, queue in order of speech, joins broken sentences
+│           │   ├── LiveStreamGate.kt                # Continuous stream for the live translation models (default path)
+│           │   ├── WhisperPlayback.kt               # SilenceTrimmer (LED) + catch-up speed
 │           │   ├── SpeakerTracker.kt                # Speaker 1 / 2 / 3... from CAM++ embeddings (memory only)
 │           │   └── WearerVoiceEnrollmentSession.kt  # Auto-VAD bilingual voice enrollment + instant live TR/EN verifier
 │           ├── config/
@@ -92,6 +94,15 @@ whisperglass/
    - The input transcript arrives in pieces and a rejection is final. Reject mid-stream only on confident English (two or more distinct unambiguous English words). Weak evidence waits for the forced decision.
    - Words in `AMBIGUOUS_WORDS` (`her`, `on`, `at`, `can`, `he`...) are also everyday Turkish words. They count as English only next to an unambiguous English word. Add every new collision there, and add a case to `TurnTranslationGateTest`.
 
+### Live translation stream (default path, TR → EN)
+- **Do not make `gemini-4-live-translate` the first model without a new test.** In Turkish it often loses the first word after a pause ([forum report](https://discuss.ai.google.dev/t/bug-gemini-4-live-translate-drops-or-misrecognizes-first-words-after-pauses-regression-from-3-5/215384), confirmed by Google on 2026-12-23): 19 of 78 sentences, against 0 of 26 with `gemini-3.5-live-translate-preview`.
+- **NEVER send `temperature` to a translation model.** Low values make it send silent audio.
+- `systemInstruction` may only hold register, names and topic (`buildLiveTranslateInstruction`). No output-format rules, no SKIP.
+- **Never send the GTCRN-filtered sound.** The filter is only for the VAD and the voice check.
+- **Never play silent server audio** (`SilenceTrimmer`): it would keep the glasses LED on.
+- The voice check needs ~1 s of speech, so the first second of the wearer's own voice goes out. English stays silent (`echoTargetLanguage = false`), and `isOwnVoiceEcho()` drops a whisper that can only come from the wearer.
+- **Real test:** `scripts/bench/gemini_eval.mjs`, workflow `gemini-eval.yml` (manual, needs the secret `GEMINI_API_KEY`, set only by the owner). Keep its setup message in step with `translateSetup()`.
+
 ### Gemini Live API (`GeminiLiveClient.kt`)
 - **No message has a turn id.** `turnComplete` can arrive as late as the end of playback, after the next clip was sent. All turn logic goes through `TurnTracker` (with tests). Screen text goes through `WhisperStateBus.appendTurnText(turnId, ...)`, because Turkish and English pieces alternate.
 - `activityHandling: NO_INTERRUPTION` is needed to send a clip while a whisper is playing. If the server rejects it, the client drops it (`turnExtras`) and waits for the whisper to end, as before.
@@ -100,7 +111,7 @@ whisperglass/
 - **NEVER send `speechConfig.languageCode`** on native-audio models (causes WebSocket close `1007`).
 - **Keep the 55-second silent PCM keepalive** — Gemini Live drops idle sessions with `1008` after 120 seconds of client inactivity (WebSocket Ping frames do NOT reset this timer).
 - **Keep `connectionIdGen`** incremented *before* `okHttpClient.newWebSocket(...)` to prevent fast-TLS `onOpen` stale-socket race conditions.
-- **Keep `temperature = 0.2`** in `generationConfig` (levels L0/L1; omitted on bare L2 fallback) to prevent AI-assistant drift.
+- **Keep `temperature = 0.2`** for the conversation models in `generationConfig` (levels L0/L1; omitted on bare L2 fallback) to prevent AI-assistant drift.
 
 ---
 
@@ -134,7 +145,7 @@ Release signing reads `WG_STORE_PASS` and `WG_KEY_PASS` from the environment, or
 - A corpus is a folder of WAV files (any sample rate, mono or stereo) plus `corpus.json`. The format is documented at the top of `ReplayCorpus.kt`. Each recording is `other` (must pass), `wearer` (must be muted) or `none` (music/noise: no segment at all).
 - Your own corpus: `WG_CORPUS_DIR=/path/to/corpus ./gradlew testDebugUnitTest --no-daemon`. The report goes to `android/app/build/reports/replay/<name>.md` and to the build log.
 - **Recordings of real people are private. NEVER commit them to this public repository.** Keep the corpus outside the repo (`corpus/` is git-ignored as a safety net).
-- **Speech benchmark** (`scripts/bench/`, workflow `speech-benchmark.yml`): real Turkish sentences (FLEURS) that are clean, broken by pauses, far in noise, or said by three people in a row, and real voices (LibriSpeech). It reports words right, translation score, order, wait, own-voice errors and speaker numbers. It transcribes and translates each clip alone with open models, NOT with Gemini: use it to compare two versions of the app. The datasets are downloaded in CI and never enter the repository.
+- **Speech benchmark** (`scripts/bench/`, workflow `speech-benchmark.yml`): real Turkish sentences (FLEURS) that are clean, broken by pauses, far in noise, 1.5 x faster, or said by three people in a row, and real voices (LibriSpeech). It reports words right, translation score, order, wait, own-voice errors and speaker numbers. It transcribes and translates each clip alone with open models, NOT with Gemini: use it to compare two versions of the app. The datasets are downloaded in CI and never enter the repository.
 - CI builds a synthetic corpus with `scripts/make-synthetic-corpus.sh` (espeak-ng voices, no real person). It proves that speech flows through the chain and guards the endpointing rules. It is NOT evidence of real-world accuracy: formant-synthesis voices are not human speakers.
 - `ReplayHarness.enroll()` copies the constants of `WearerVoiceEnrollmentSession.runAutoEnrollment` (85 Hz HPF, VAD 0.40, -48 dB, 105 frames). If you change one, change the other.
 
