@@ -34,19 +34,20 @@ import com.whisperglass.app.R
 import com.whisperglass.app.audio.NativeAudioEngine
 import com.whisperglass.app.audio.NeuralSpeakerVerifier
 import com.whisperglass.app.audio.NeuralSpeechEnhancer
+import com.whisperglass.app.audio.QueuedUtterance
 import com.whisperglass.app.audio.SileroVadEngine
+import com.whisperglass.app.audio.SpeakerTracker
 import com.whisperglass.app.audio.SpeechSegmentPipeline
 import com.whisperglass.app.config.ConfigStore
 import com.whisperglass.app.config.WhisperConfig
 import com.whisperglass.app.network.GeminiLiveClient
+import com.whisperglass.app.network.TurnTracker
 import com.whisperglass.app.network.TurnTranslationGate
 import com.whisperglass.app.ui.MainActivity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class WhisperForegroundService : Service() {
@@ -54,6 +55,10 @@ class WhisperForegroundService : Service() {
     companion object {
         const val CHANNEL_ID = "whisperglass_live_channel"
         const val NOTIF_ID = 7071
+
+        // The model needs about this long to start talking, so the next clip goes out this much earlier.
+        private const val WHISPER_OVERLAP_MS = 1500L
+        private const val LATE_TRANSCRIPT_MS = 150L
 
         const val ACTION_START = "com.whisperglass.ACTION_START"
         const val ACTION_STOP = "com.whisperglass.ACTION_STOP"
@@ -138,7 +143,13 @@ class WhisperForegroundService : Service() {
     private var consumerThread: Thread? = null
     private val sessionActive = AtomicBoolean(false)
     private val sessionGen = java.util.concurrent.atomic.AtomicLong(0L)
-    @Volatile private var turnDoneLatch: CountDownLatch? = null
+
+    // One clip is with the translator at a time. Every callback uses these to find its own turn.
+    private class LiveTurn(val id: Long, val heardLabel: String, val sentAtMs: Long)
+    private val turnTracker = TurnTracker { SystemClock.elapsedRealtime() }
+    @Volatile private var currentTurn = LiveTurn(0L, "AMBIENT", 0L)
+    @Volatile private var previousTurn = LiveTurn(0L, "AMBIENT", 0L)
+    private var turnCounter = 0L
 
     private var currentConfig: WhisperConfig = WhisperConfig()
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
@@ -354,6 +365,9 @@ class WhisperForegroundService : Service() {
                     onQueueDepthChanged = { depth ->
                         WhisperStateBus.update { it.copy(queueDepth = depth) }
                         if (depth > 0) refreshNotification()
+                    },
+                    onBacklogDropped = { ms ->
+                        WhisperStateBus.addLog("[${nowStr()}] Too far behind: skipped the oldest ${ms / 1000}s of speech.")
                     }
                 ).apply {
                     voiceIdEnabled = cfg.voiceIdEnabled
@@ -365,12 +379,13 @@ class WhisperForegroundService : Service() {
 
                 val gate = TurnTranslationGate(
                     onApprovedAudio = { b64 ->
-                        audioEngine?.enqueuePcm24kBase64(b64)
+                        audioEngine?.enqueuePcm24kBase64(b64, currentTurn.id)
                     },
                     onFlushAudio = {
-                        audioEngine?.flushPlayback()
+                        audioEngine?.flushTurn(currentTurn.id)
                     },
                     onRejectedLog = { reason ->
+                        WhisperStateBus.removeTurnWhisper(currentTurn.id)
                         WhisperStateBus.addLog("[${nowStr()}] $reason")
                         WhisperStateBus.update { it.copy(wearerVoiceAutoBlocked = true) }
                         mainHandler.removeCallbacks(clearWearerBlockedRunnable)
@@ -397,27 +412,38 @@ class WhisperForegroundService : Service() {
                         }
                     },
                     onAudioPcm24k = { b64 ->
+                        turnTracker.onServerContent(isOutput = true)
                         turnGate?.onAudioChunk(b64)
                     },
                     onInputTranscript = { delta ->
-                        turnGate?.onInputTranscript(delta)
-                        WhisperStateBus.update { it.copy(questionForWearerAlert = false) }
-                        val dist = WhisperStateBus.state.value.lastDistanceTag
-                        val label = if (dist.isNotEmpty()) "AMBIENT ($dist)" else "AMBIENT"
-                        WhisperStateBus.updateLastEntryOrAdd(
+                        // Transcripts have no guaranteed order. Text that arrives sooner than the network can
+                        // answer the new clip still belongs to the clip before it.
+                        val current = currentTurn
+                        val isLate = SystemClock.elapsedRealtime() - current.sentAtMs < LATE_TRANSCRIPT_MS
+                        val turn = if (isLate && previousTurn.id > 0L) previousTurn else current
+                        if (turn === current) {
+                            turnTracker.onServerContent(isOutput = false)
+                            turnGate?.onInputTranscript(delta)
+                            WhisperStateBus.update { it.copy(questionForWearerAlert = false) }
+                        }
+                        WhisperStateBus.appendTurnText(
+                            turnId = turn.id,
                             isWhisper = false,
-                            label = label,
+                            label = turn.heardLabel,
                             delta = delta,
                             timestamp = nowStr()
                         )
                     },
                     onOutputTranscript = { delta ->
+                        turnTracker.onServerContent(isOutput = true)
+                        val turn = currentTurn
                         val keep = turnGate?.onOutputTranscript(delta) ?: true
                         if (!keep) return@GeminiLiveClient
                         val trimmedUpper = delta.trim().uppercase(Locale.ROOT)
                         if (trimmedUpper == "SKIP" || trimmedUpper == "SKIP.") return@GeminiLiveClient
 
-                        WhisperStateBus.updateLastEntryOrAdd(
+                        WhisperStateBus.appendTurnText(
+                            turnId = turn.id,
                             isWhisper = true,
                             label = "WHISPER",
                             delta = delta,
@@ -427,20 +453,18 @@ class WhisperForegroundService : Service() {
                         if (!questionAlertedThisTurn && isDirectedQuestionCue(latest)) {
                             questionAlertedThisTurn = true
                             WhisperStateBus.update { it.copy(questionForWearerAlert = true) }
-                            audioEngine?.playQuestionChime()
+                            audioEngine?.playQuestionChime(turn.id)
                             triggerGentleHaptic()
                         }
                         refreshNotification(latest)
                     },
                     onInterrupted = {
-                        audioEngine?.flushPlayback()
-                        questionAlertedThisTurn = false
+                        audioEngine?.flushTurn(currentTurn.id)
                     },
-                    onTurnComplete = {
-                        turnGate?.onTurnComplete()
-                        questionAlertedThisTurn = false
-                        turnDoneLatch?.countDown()
-                    },
+                    onGenerationComplete = { turnTracker.onGenerationComplete() },
+                    onTurnComplete = { turnTracker.onTurnComplete() },
+                    onWaitingForInput = { turnTracker.onWaitingForInput() },
+                    onConnectionLost = { turnTracker.onConnectionLost() },
                     onLatencyMs = { ms ->
                         WhisperStateBus.update { it.copy(latencyMs = ms) }
                     },
@@ -494,51 +518,62 @@ class WhisperForegroundService : Service() {
         }
     }
 
+    /**
+     * Sends the clips one by one, in the order of speech. The next clip goes out when the model has finished
+     * generating the last one and the whisper is almost over, so the next translation is ready in time.
+     * While it waits, more speech of the same person can still join the waiting clip.
+     */
     private fun startQueueConsumerThread() {
         consumerThread = Thread({
-            while (sessionActive.get()) {
-                val client = liveClient
-                val segPipe = pipeline
-                if (client == null || segPipe == null || !client.isReady() || WhisperStateBus.state.value.wearerSpeaking) {
-                    try { Thread.sleep(100L) } catch (_: InterruptedException) { break }
-                    continue
+            var retry: QueuedUtterance? = null
+            try {
+                while (sessionActive.get()) {
+                    val client = liveClient
+                    val segPipe = pipeline
+                    if (client == null || segPipe == null || !client.isReady() ||
+                        WhisperStateBus.state.value.wearerSpeaking
+                    ) {
+                        Thread.sleep(100L)
+                        continue
+                    }
+
+                    val overlap = client.supportsOverlap()
+                    val leadMs = if (overlap) WHISPER_OVERLAP_MS else 0L
+                    if ((audioEngine?.playbackRemainingMs() ?: 0L) > leadMs) {
+                        Thread.sleep(40L)
+                        continue
+                    }
+
+                    val isRetry = retry != null
+                    val item = retry ?: segPipe.pollNextUtterance(280L) ?: continue
+                    retry = null
+                    if (!sessionActive.get()) break
+
+                    val distTag = if (item.isNear) "NEAR" else "FAR"
+                    WhisperStateBus.update { it.copy(lastDistanceTag = distTag) }
+                    val who = if (item.speakerId != SpeakerTracker.UNKNOWN) "SPEAKER ${item.speakerId}" else "SPEAKER ?"
+
+                    previousTurn = currentTurn
+                    currentTurn = LiveTurn(++turnCounter, "$who ($distTag)", SystemClock.elapsedRealtime())
+                    questionAlertedThisTurn = false
+                    turnGate?.beginTurn(currentConfig.mode)
+                    turnTracker.begin(releaseOnGenerationComplete = overlap)
+
+                    val sent = client.sendUtteranceSegment(item.pcm16kBytes)
+                    val outcome = if (sent) turnTracker.await() else TurnTracker.Outcome.LOST
+                    // Release audio that the gate still holds back for its decision.
+                    turnGate?.onTurnComplete()
+
+                    when (outcome) {
+                        TurnTracker.Outcome.LOST ->
+                            if (!isRetry && !turnTracker.hasOutput()) retry = item
+                        TurnTracker.Outcome.STALLED ->
+                            WhisperStateBus.addLog("[${nowStr()}] Translation stopped halfway. Going on with the next sentence.")
+                        else -> Unit
+                    }
                 }
-
-                val item = segPipe.pollNextUtterance(280L) ?: continue
-                if (!sessionActive.get()) break
-
-                val distTag = if (item.isNear) "NEAR" else "FAR"
-                WhisperStateBus.update { it.copy(lastDistanceTag = distTag) }
-
-                val latch = CountDownLatch(1)
-                turnDoneLatch = latch
-                questionAlertedThisTurn = false
-                turnGate?.beginTurn(currentConfig.mode)
-
-                val sent = client.sendUtteranceSegment(item.pcm16kBytes)
-                if (!sent) {
-                    turnDoneLatch = null
-                    continue
-                }
-
-                // Dynamic safety timeouts so long 6-10.5s speeches finish translating & playing completely!
-                val turnTimeoutMs = maxOf(12_000L, item.durationMs * 2L + 7000L)
-                try {
-                    latch.await(turnTimeoutMs, TimeUnit.MILLISECONDS)
-                } catch (_: InterruptedException) {
-                    break
-                }
-                turnDoneLatch = null
-
-                val drainTimeoutMs = maxOf(10_000L, item.durationMs * 2L + 4000L)
-                val drainDeadline = SystemClock.elapsedRealtime() + drainTimeoutMs
-                while (sessionActive.get() &&
-                    audioEngine?.isPlaybackBusy() == true &&
-                    !WhisperStateBus.state.value.wearerSpeaking &&
-                    SystemClock.elapsedRealtime() < drainDeadline
-                ) {
-                    try { Thread.sleep(60L) } catch (_: InterruptedException) { break }
-                }
+            } catch (_: InterruptedException) {
+                // Session stopped.
             }
         }, "WhisperQueueConsumer").apply { start() }
     }
@@ -578,8 +613,7 @@ class WhisperForegroundService : Service() {
     private fun teardownPipelineAndNetwork() {
         sessionGen.incrementAndGet()
         sessionActive.set(false)
-        turnDoneLatch?.countDown()
-        turnDoneLatch = null
+        turnTracker.onConnectionLost()
         mainHandler.removeCallbacks(clearWearerBlockedRunnable)
 
         consumerThread?.interrupt()

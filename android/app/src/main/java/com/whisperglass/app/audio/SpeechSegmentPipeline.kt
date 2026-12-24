@@ -6,36 +6,53 @@ import java.nio.ByteOrder
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import java.util.concurrent.PriorityBlockingQueue
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 import kotlin.math.tanh
 
 /**
- * Priority utterance queued for translation:
- * - priority = 1 -> NEAR speaker (direct immediate priority!)
- * - priority = 2 -> FAR speaker (neural denoised + presence boosted + normalized!)
- * Within the same priority, strict FIFO ordering via seqId.
+ * One piece of speech for the translator. Pieces always leave in the order in which people spoke
+ * ([seqId]). Loudness (NEAR / FAR) changes the sound processing and the label, never the order.
  */
-data class QueuedUtterance(
+class QueuedUtterance(
     val seqId: Long,
-    val priority: Int,
     val isNear: Boolean,
     val pcm16kBytes: ByteArray,
     val originalDb: Int,
     val durationMs: Int,
     val speakerSimPct: Int,
-    val createdAtMs: Long = System.currentTimeMillis()
-) : Comparable<QueuedUtterance> {
-    override fun compareTo(other: QueuedUtterance): Int {
-        if (this.priority != other.priority) return this.priority - other.priority
-        return this.seqId.compareTo(other.seqId)
-    }
-}
+    /** Speaker number from [SpeakerTracker], or 0 when the clip is too short to tell. */
+    val speakerId: Int,
+    /** First and last speech frame, on the pipeline clock. */
+    val speechStartMs: Long,
+    val speechEndMs: Long,
+    /** Silence at the end of the clip. */
+    val trailingSilenceMs: Int,
+    /** Audio at the start of the clip that the previous clip already contains (forced split only). */
+    val overlapMs: Int
+)
+
+/** When a sentence ends. The defaults are measured with the speech benchmark (scripts/bench). */
+data class Endpointing(
+    /** A pause this long cuts a piece. */
+    val endSilenceFrames: Int = 17, // 544 ms
+    /** The piece waits until this much silence has passed: the same person may go on with the sentence. */
+    val holdMs: Int = 900,
+    /** From here on a shorter pause is enough. */
+    val softFrames: Int = 172, // 5.5 s
+    val softPauseFrames: Int = 11, // 352 ms
+    /** From here on a breath is enough. */
+    val lateFrames: Int = 250, // 8 s
+    val latePauseFrames: Int = 5, // 160 ms
+    /** Non-stop speech is split here, with overlap. */
+    val hardMaxFrames: Int = 375 // 12 s
+)
 
 /**
  * Principal-Engineer Music-Resilient & Far-Field Speech Pipeline (v2.4.0):
@@ -47,7 +64,8 @@ data class QueuedUtterance(
  * 4) Dual-stream separation: pure VAD speech -> CAM++ Neural Speaker ID; pre-roll padded clean speech -> Gemini.
  * 5) Distant Vocal Presence Shelf (2–4 kHz consonant clarity for regional accents & distant speakers)
  *    + Broadcast loudness normalization (-16 dBFS + soft tanh limiter).
- * 6) PriorityBlockingQueue: NEAR jumps ahead of FAR with zero cutoffs!
+ * 6) Queue in the order of speech. Pieces of one sentence are joined again when the same voice goes on
+ *    after a short pause, or while the translator is still busy. Different voices are never joined.
  */
 class SpeechSegmentPipeline(
     private val vad: SileroVadEngine,
@@ -61,7 +79,10 @@ class SpeechSegmentPipeline(
     private val clock: () -> Long = { SystemClock.elapsedRealtime() },
     private val verifyExecutor: Executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "WhisperNeuralVerify").apply { priority = Thread.NORM_PRIORITY }
-    }
+    },
+    private val endpointing: Endpointing = Endpointing(),
+    private val onBacklogDropped: (droppedMs: Int) -> Unit = {},
+    private val speakers: SpeakerTracker = SpeakerTracker()
 ) {
     companion object {
         private const val SAMPLE_RATE = 16000
@@ -71,25 +92,41 @@ class SpeechSegmentPipeline(
         private const val SPEECH_START_PROB_QUIET = 0.40f
         private const val SPEECH_START_PROB_NOISY = 0.52f // Stricter start bar in loud music/cafe!
         private const val SPEECH_KEEP_PROB = 0.28f
-        private const val END_SILENCE_FRAMES = 17 // 544 ms full sentence pause
-        private const val CLAUSE_PAUSE_FRAMES = 5 // 160 ms natural breath/clause pause after soft limit
         private const val MIN_SPEECH_FRAMES = 12 // 384 ms minimum real speech
-        private const val SOFT_CLAUSE_FRAMES = 172 // 5.5 s — keep full Turkish SOV sentences intact!
-        private const val HARD_MAX_FRAMES = 328 // 10.5 s max non-stop monologue before clean overlap split
-        private const val NEAR_DB_THRESHOLD = -30 // >= -30 dB = NEAR (Priority 1), < -30 dB = FAR (Priority 2)
-        private const val MAX_QUEUE_SIZE = 10
-        private const val STALE_FAR_MS = 22_000L
+        private const val FRAME_MS = 32
+        private const val NEAR_DB_THRESHOLD = -30 // >= -30 dB = NEAR, < -30 dB = FAR (label + consonant boost)
+        private const val EARLY_CHECK_FRAMES = 32 // ~1 s of speech is enough to see that another person talks
+        private const val JOIN_MAX_GAP_MS = 2500 // longer pause = a new sentence, even from the same voice
+        private const val JOIN_ENOUGH_MS = 5500 // long enough to translate well: do not wait for more
+        private const val JOIN_MAX_MS = 12_000
+        private const val JOIN_KEEP_PAUSE_MS = 200 // a joined sentence keeps only a short pause
+        private const val HOLD_LIMIT_MS = 6000 // never keep a finished piece longer than this
+        private const val MAX_BACKLOG_MS = 60_000
+        private const val NOT_CHECKED = -2
+        private const val WEARER = -1
         private const val WEARER_STICKY_WINDOW_MS = 3500L
     }
 
     @Volatile var voiceIdEnabled: Boolean = true
-    @Volatile var voiceMatchThreshold: Float = 0.35f
+    @Volatile var voiceMatchThreshold: Float = 0.40f
     @Volatile var minSpeechDb: Int = -54
     @Volatile var musicFilterEnabled: Boolean = true
 
     private val running = AtomicBoolean(false)
     private val seqGen = AtomicLong(0L)
-    private val queue = PriorityBlockingQueue<QueuedUtterance>()
+
+    /** False = every piece leaves at once and alone. The replay corpus uses it to count the raw pieces. */
+    @Volatile var joinPieces: Boolean = true
+
+    // Guarded by queueLock. The verify executor adds pieces one by one, so they are in order of speech.
+    private val queueLock = Object()
+    private val queue = ArrayDeque<QueuedUtterance>()
+
+    // What happens after the last queued piece (read by the consumer thread to decide if it must wait).
+    private val piecesInCheck = AtomicInteger(0)
+    @Volatile private var talkingSinceMs = 0L
+    @Volatile private var talkingSpeaker = NOT_CHECKED
+    @Volatile private var segmentNo = 0L
 
     @Volatile private var lastWearerVerifiedMs: Long = 0L
     @Volatile private var lastPassedCleanSpeech: FloatArray? = null
@@ -103,16 +140,20 @@ class SpeechSegmentPipeline(
 
     // Segmentation state (accessed exclusively on capture thread)
     private val preRoll = ArrayDeque<FloatArray>(PRE_ROLL_FRAMES + 1)
-    private val fullFrames = ArrayList<FloatArray>(350)
-    private val speechOnlyFrames = ArrayList<FloatArray>(320)
+    private val fullFrames = ArrayList<FloatArray>(400)
+    private val speechOnlyFrames = ArrayList<FloatArray>(400)
     private var inSpeech = false
     private var silenceRun = 0
     private var speechFramesCount = 0
     private var rawSpeechDbSum = 0.0
+    private var segmentStartMs = 0L
+    private var segmentOverlapMs = 0
 
     fun start() {
         running.set(true)
         lastWearerVerifiedMs = 0L
+        piecesInCheck.set(0)
+        speakers.reset()
         ambientFloorDb = -58f
         resetSegmentation()
     }
@@ -129,32 +170,106 @@ class SpeechSegmentPipeline(
         rawSpeechDbSum = 0.0
         hpfPrevX = 0f
         hpfPrevY = 0f
+        segmentOverlapMs = 0
+        talkingSinceMs = 0L
+        talkingSpeaker = NOT_CHECKED
     }
 
     fun clearQueue() {
-        queue.clear()
+        synchronized(queueLock) { queue.clear() }
         onQueueDepthChanged(0)
     }
 
-    fun queueSize(): Int = queue.size
+    fun queueSize(): Int = synchronized(queueLock) { queue.size }
 
+    /**
+     * Next sentence in the order of speech, or null after [timeoutMs]. Pieces of the same voice come out
+     * as one clip. A piece whose speaker may still go on is not given out yet (see [Endpointing.holdMs]).
+     */
     fun pollNextUtterance(timeoutMs: Long): QueuedUtterance? {
-        while (running.get()) {
-            val item = try {
-                queue.poll(timeoutMs, TimeUnit.MILLISECONDS)
-            } catch (_: InterruptedException) {
-                return null
-            } ?: return null
-
-            onQueueDepthChanged(queue.size)
-
-            val age = System.currentTimeMillis() - item.createdAtMs
-            if (!item.isNear && age > STALE_FAR_MS && queue.isNotEmpty()) {
-                continue
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        var taken: QueuedUtterance? = null
+        var depth = 0
+        synchronized(queueLock) {
+            while (running.get()) {
+                taken = takeReadyLocked()
+                if (taken != null) break
+                val leftMs = (deadline - System.nanoTime()) / 1_000_000L
+                if (leftMs <= 0L) break
+                try {
+                    queueLock.wait(min(leftMs, 40L))
+                } catch (_: InterruptedException) {
+                    return null
+                }
             }
-            return item
+            depth = queue.size
         }
-        return null
+        if (taken != null) onQueueDepthChanged(depth)
+        return taken
+    }
+
+    private fun takeReadyLocked(): QueuedUtterance? {
+        val head = queue.firstOrNull() ?: return null
+        if (!joinPieces) return queue.removeFirst()
+        var joined = head
+        var count = 1
+        while (count < queue.size && canJoin(joined, queue[count])) {
+            joined = join(joined, queue[count])
+            count++
+        }
+        // Another person already spoke after this piece, so nothing can be added to it.
+        val closedByNext = count < queue.size
+        if (!closedByNext && mayGoOn(joined)) return null
+        repeat(count) { queue.removeFirst() }
+        return joined
+    }
+
+    private fun canJoin(a: QueuedUtterance, b: QueuedUtterance): Boolean {
+        val gap = b.speechStartMs - a.speechEndMs
+        if (gap > JOIN_MAX_GAP_MS || a.durationMs + b.durationMs > JOIN_MAX_MS) return false
+        if (a.speakerId != SpeakerTracker.UNKNOWN && b.speakerId != SpeakerTracker.UNKNOWN) {
+            return a.speakerId == b.speakerId
+        }
+        // One of them is too short to tell. Join only a quick continuation at the same loudness.
+        return gap <= endpointing.holdMs && abs(a.originalDb - b.originalDb) <= 8
+    }
+
+    /** True while the speaker of [last] may still add to the same sentence. */
+    private fun mayGoOn(last: QueuedUtterance): Boolean {
+        if (last.durationMs >= JOIN_ENOUGH_MS) return false
+        val silentFor = clock() - last.speechEndMs
+        if (silentFor >= HOLD_LIMIT_MS) return false
+        if (piecesInCheck.get() > 0) return true
+        val since = talkingSinceMs
+        if (since > 0L && since - last.speechEndMs <= endpointing.holdMs) {
+            // Someone started again within the pause. Wait, unless it is clearly another person.
+            val who = talkingSpeaker
+            return who == NOT_CHECKED || who == last.speakerId ||
+                (who != WEARER && last.speakerId == SpeakerTracker.UNKNOWN)
+        }
+        return silentFor < endpointing.holdMs
+    }
+
+    private fun join(a: QueuedUtterance, b: QueuedUtterance): QueuedUtterance {
+        val cutEndMs = max(0, a.trailingSilenceMs - JOIN_KEEP_PAUSE_MS)
+        val aBytes = a.pcm16kBytes.size - cutEndMs * SAMPLE_RATE / 1000 * 2
+        val bFrom = min(b.pcm16kBytes.size, b.overlapMs * SAMPLE_RATE / 1000 * 2)
+        val pcm = ByteArray(aBytes + b.pcm16kBytes.size - bFrom)
+        System.arraycopy(a.pcm16kBytes, 0, pcm, 0, aBytes)
+        System.arraycopy(b.pcm16kBytes, bFrom, pcm, aBytes, b.pcm16kBytes.size - bFrom)
+        return QueuedUtterance(
+            seqId = a.seqId,
+            isNear = a.isNear || b.isNear,
+            pcm16kBytes = pcm,
+            originalDb = max(a.originalDb, b.originalDb),
+            durationMs = pcm.size / 2 * 1000 / SAMPLE_RATE,
+            speakerSimPct = max(a.speakerSimPct, b.speakerSimPct),
+            speakerId = if (a.speakerId != SpeakerTracker.UNKNOWN) a.speakerId else b.speakerId,
+            speechStartMs = a.speechStartMs,
+            speechEndMs = b.speechEndMs,
+            trailingSilenceMs = b.trailingSilenceMs,
+            overlapMs = a.overlapMs
+        )
     }
 
     /**
@@ -216,6 +331,7 @@ class SpeechSegmentPipeline(
                 silenceRun = 0
                 speechFramesCount = 1
                 rawSpeechDbSum = rawDb.toDouble()
+                beginSegment(overlapMs = 0)
                 fullFrames.clear()
                 speechOnlyFrames.clear()
                 for (pr in preRoll) fullFrames.add(pr)
@@ -233,23 +349,36 @@ class SpeechSegmentPipeline(
                 silenceRun = 0
                 speechFramesCount++
                 rawSpeechDbSum += rawDb
+                if (speechFramesCount == EARLY_CHECK_FRAMES) checkWhoIsTalking()
             } else {
                 silenceRun++
             }
 
             // Smart Turkish SOV Clause Endpointing:
-            // 1) Natural sentence end (544 ms silence)
-            // 2) After 5.5 s, split cleanly at the first natural 160 ms breath/clause pause
-            // 3) Hard cap at 10.5 s non-stop monologue -> carry 384 ms overlap so no word is cut in half!
-            val naturalEnd = silenceRun >= END_SILENCE_FRAMES
-            val smartClauseSplit = fullFrames.size >= SOFT_CLAUSE_FRAMES && silenceRun >= CLAUSE_PAUSE_FRAMES
-            val hardMonologueSplit = fullFrames.size >= HARD_MAX_FRAMES
+            // 1) A pause cuts a piece. The queue joins it again if the same voice goes on.
+            // 2) In long speech a shorter breath is enough
+            // 3) Hard cap for a non-stop monologue -> carry 384 ms overlap so no word is cut in half!
+            val ep = endpointing
+            val naturalEnd = silenceRun >= ep.endSilenceFrames
+            val smartClauseSplit =
+                (fullFrames.size >= ep.softFrames && silenceRun >= ep.softPauseFrames) ||
+                    (fullFrames.size >= ep.lateFrames && silenceRun >= ep.latePauseFrames)
+            val hardMonologueSplit = fullFrames.size >= ep.hardMaxFrames
 
             if (naturalEnd || smartClauseSplit || hardMonologueSplit) {
                 val fullSnapshot = ArrayList(fullFrames)
                 val speechSnapshot = ArrayList(speechOnlyFrames)
                 val meanRawDb = if (speechFramesCount > 0) (rawSpeechDbSum / speechFramesCount).toInt() else -45
                 val validSpeechFrames = speechFramesCount
+                val piece = PieceTiming(
+                    startMs = segmentStartMs,
+                    endMs = clock() - silenceRun * FRAME_MS,
+                    trailingSilenceMs = silenceRun * FRAME_MS,
+                    overlapMs = segmentOverlapMs
+                )
+                // Count the piece before the segment closes: the consumer must always see one of the two.
+                val valid = validSpeechFrames >= MIN_SPEECH_FRAMES
+                if (valid) piecesInCheck.incrementAndGet()
 
                 // On forced non-stop split, carry 384 ms of tail overlap into the next chunk
                 val carryTail = if (hardMonologueSplit && fullFrames.size > OVERLAP_CARRY_FRAMES) {
@@ -266,7 +395,9 @@ class SpeechSegmentPipeline(
 
                 if (naturalEnd || smartClauseSplit) {
                     inSpeech = false
+                    talkingSinceMs = 0L
                 } else if (carryTail != null) {
+                    beginSegment(overlapMs = OVERLAP_CARRY_FRAMES * FRAME_MS)
                     // Stay inSpeech = true and seed next chunk with overlap context
                     fullFrames.addAll(carryTail)
                     speechOnlyFrames.addAll(carryTail)
@@ -274,69 +405,128 @@ class SpeechSegmentPipeline(
                     rawSpeechDbSum = meanRawDb.toDouble() * carryTail.size
                 }
 
-                if (validSpeechFrames >= MIN_SPEECH_FRAMES) {
-                    dispatchForVerification(fullSnapshot, speechSnapshot, meanRawDb)
-                }
+                if (valid) dispatchForVerification(fullSnapshot, speechSnapshot, meanRawDb, piece)
             }
+        }
+    }
+
+    private class PieceTiming(val startMs: Long, val endMs: Long, val trailingSilenceMs: Int, val overlapMs: Int)
+
+    private fun beginSegment(overlapMs: Int) {
+        segmentNo++
+        segmentStartMs = clock()
+        segmentOverlapMs = overlapMs
+        talkingSpeaker = NOT_CHECKED
+        talkingSinceMs = segmentStartMs
+    }
+
+    /**
+     * A piece waits in the queue and someone talks again. One second of speech shows who it is, so the
+     * piece does not have to wait for the whole sentence of another person.
+     */
+    private fun checkWhoIsTalking() {
+        if (!joinPieces || (queueSize() == 0 && piecesInCheck.get() == 0)) return
+        val snapshot = ArrayList(speechOnlyFrames)
+        val segment = segmentNo
+        verifyExecutor.execute {
+            if (!running.get() || segmentNo != segment) return@execute
+            val audio = concatFrames(snapshot)
+            val embedding = speakerVerifier.computeEmbedding(audio) ?: return@execute
+            val isWearer = voiceIdEnabled && speakerVerifier.hasProfile() &&
+                speakerVerifier.verifyCleanSpeech(audio, voiceMatchThreshold, embedding = embedding).isWearer
+            val who = if (isWearer) WEARER else speakers.peek(embedding, snapshot.size * FRAME_MS)
+            if (segmentNo == segment) talkingSpeaker = who
         }
     }
 
     private fun dispatchForVerification(
         fullList: List<FloatArray>,
         speechOnlyList: List<FloatArray>,
-        originalDb: Int
+        originalDb: Int,
+        timing: PieceTiming
     ) {
         verifyExecutor.execute {
-            if (!running.get()) return@execute
-
-            val isNear = originalDb >= NEAR_DB_THRESHOLD
-            val speechAudio = concatFrames(speechOnlyList)
-
-            // Stage 2: On-device Neural Speaker Verification on PURE VAD SPEECH ONLY
-            var simPct = 0
-            if (voiceIdEnabled && speakerVerifier.hasProfile()) {
-                val now = clock()
-                val stickyBoost = (now - lastWearerVerifiedMs) <= WEARER_STICKY_WINDOW_MS
-                val score = speakerVerifier.verifyCleanSpeech(
-                    vadSpeechFloat = speechAudio,
-                    baseThreshold = voiceMatchThreshold,
-                    stickyTurnBoost = stickyBoost
-                )
-                simPct = score.similarityPct
-                onSpeakerChecked(score.isWearer, simPct, isNear)
-                if (score.isWearer) {
-                    lastWearerVerifiedMs = now
-                    return@execute
-                }
-            } else {
-                onSpeakerChecked(false, 0, isNear)
+            try {
+                if (running.get()) checkAndQueue(fullList, speechOnlyList, originalDb, timing)
+            } finally {
+                piecesInCheck.updateAndGet { max(0, it - 1) }
+                synchronized(queueLock) { queueLock.notifyAll() }
             }
-
-            // Save clean speech clip so 1-tap "That Was Me — Mute & Learn Voice" can hot-learn it!
-            lastPassedCleanSpeech = speechAudio
-
-            // Stage 3: Distant Vocal Presence Clarity + Broadcast Loudness Normalization (-16 dBFS + tanh)
-            val fullAudio = concatFrames(fullList)
-            val durationMs = (fullAudio.size * 1000) / SAMPLE_RATE
-            val normalizedPcm = enhanceClarityAndEncodePcm16(fullAudio, boostConsonants = !isNear)
-
-            if (queue.size >= MAX_QUEUE_SIZE) {
-                val oldestFar = queue.filter { !it.isNear }.minByOrNull { it.seqId }
-                if (oldestFar != null) queue.remove(oldestFar)
-            }
-
-            val utterance = QueuedUtterance(
-                seqId = seqGen.incrementAndGet(),
-                priority = if (isNear) 1 else 2,
-                isNear = isNear,
-                pcm16kBytes = normalizedPcm,
-                originalDb = originalDb,
-                durationMs = durationMs,
-                speakerSimPct = simPct
-            )
-            queue.offer(utterance)
-            onQueueDepthChanged(queue.size)
         }
+    }
+
+    private fun checkAndQueue(
+        fullList: List<FloatArray>,
+        speechOnlyList: List<FloatArray>,
+        originalDb: Int,
+        timing: PieceTiming
+    ) {
+        val isNear = originalDb >= NEAR_DB_THRESHOLD
+        val speechAudio = concatFrames(speechOnlyList)
+        val embedding = speakerVerifier.computeEmbedding(speechAudio)
+
+        // Stage 2: On-device Neural Speaker Verification on PURE VAD SPEECH ONLY
+        var simPct = 0
+        if (voiceIdEnabled && speakerVerifier.hasProfile()) {
+            val now = clock()
+            val stickyBoost = (now - lastWearerVerifiedMs) <= WEARER_STICKY_WINDOW_MS
+            val score = speakerVerifier.verifyCleanSpeech(
+                vadSpeechFloat = speechAudio,
+                baseThreshold = voiceMatchThreshold,
+                stickyTurnBoost = stickyBoost,
+                embedding = embedding
+            )
+            simPct = score.similarityPct
+            onSpeakerChecked(score.isWearer, simPct, isNear)
+            if (score.isWearer) {
+                lastWearerVerifiedMs = now
+                return
+            }
+        } else {
+            onSpeakerChecked(false, 0, isNear)
+        }
+
+        // Save clean speech clip so 1-tap "That Was Me — Mute & Learn Voice" can hot-learn it!
+        lastPassedCleanSpeech = speechAudio
+
+        // Stage 3: Distant Vocal Presence Clarity + Broadcast Loudness Normalization (-16 dBFS + tanh)
+        val fullAudio = concatFrames(fullList)
+        val durationMs = (fullAudio.size * 1000) / SAMPLE_RATE
+        val normalizedPcm = enhanceClarityAndEncodePcm16(fullAudio, boostConsonants = !isNear)
+
+        val utterance = QueuedUtterance(
+            seqId = seqGen.incrementAndGet(),
+            isNear = isNear,
+            pcm16kBytes = normalizedPcm,
+            originalDb = originalDb,
+            durationMs = durationMs,
+            speakerSimPct = simPct,
+            speakerId = speakers.assign(embedding, speechOnlyList.size * FRAME_MS),
+            speechStartMs = timing.startMs,
+            speechEndMs = timing.endMs,
+            trailingSilenceMs = timing.trailingSilenceMs,
+            overlapMs = timing.overlapMs
+        )
+        enqueue(utterance)
+    }
+
+    /** Adds a finished piece at the end of the queue. */
+    internal fun enqueue(utterance: QueuedUtterance) {
+        var droppedMs = 0
+        var depth = 0
+        synchronized(queueLock) {
+            queue.addLast(utterance)
+            // Too far behind: give up the oldest speech, never a random piece from the middle.
+            var backlog = queue.sumOf { it.durationMs }
+            while (backlog > MAX_BACKLOG_MS && queue.size > 1) {
+                val old = queue.removeFirst()
+                backlog -= old.durationMs
+                droppedMs += old.durationMs
+            }
+            depth = queue.size
+        }
+        onQueueDepthChanged(depth)
+        if (droppedMs > 0) onBacklogDropped(droppedMs)
     }
 
     fun teachLastUtteranceAsWearer(onDone: (newTemplateCount: Int) -> Unit) {

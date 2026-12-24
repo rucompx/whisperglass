@@ -59,7 +59,12 @@ class NativeAudioEngine(
 
     private var captureThread: Thread? = null
     private var playbackThread: Thread? = null
-    private val playbackQueue = LinkedBlockingQueue<ByteArray>(240)
+
+    /** Whisper audio of one turn. The turn number lets a rejected turn be removed without touching others. */
+    private class PlaybackChunk(val turnId: Long, val pcm: ByteArray)
+
+    private val playbackQueue = LinkedBlockingQueue<PlaybackChunk>(2000)
+    @Volatile private var playingTurnId = 0L
     private val playbackLock = Any()
 
     // Estimated SystemClock.elapsedRealtime() at which all audio enqueued so far has been played.
@@ -129,8 +134,8 @@ class NativeAudioEngine(
             var idlePolls = 0
             val btWakeLeadIn = ByteArray((PLAYBACK_RATE * 2 * 60) / 1000) // 60 ms silent wake ramp for A2DP glasses
             while (running.get()) {
-                val pcm = playbackQueue.poll(180, TimeUnit.MILLISECONDS)
-                if (pcm == null) {
+                val chunk = playbackQueue.poll(180, TimeUnit.MILLISECONDS)
+                if (chunk == null) {
                     if (isCurrentlyPlaying) {
                         idlePolls++
                         // Pause AudioTrack after ~1.08s of silence -> smart-glasses LED turns OFF & battery saved!
@@ -143,6 +148,8 @@ class NativeAudioEngine(
                 }
                 idlePolls = 0
                 if (wearerSpeakingManual) continue
+                val pcm = chunk.pcm
+                playingTurnId = chunk.turnId
                 val needWake = !isCurrentlyPlaying || (audioTrack?.playState != AudioTrack.PLAYSTATE_PLAYING)
                 if (needWake) {
                     var transitionedToActive = false
@@ -201,14 +208,13 @@ class NativeAudioEngine(
     }
 
     /**
-     * True while whisper audio is queued or still audible.
+     * How long the whisper audio received so far will still be audible, or 0.
      * This does NOT follow [isCurrentlyPlaying]: that flag stays true for ~1.08 s after the last chunk
      * (the idle-pause timer that turns the glasses LED off), and the queue consumer must not wait that long
      * before it sends the next utterance.
      */
-    fun isPlaybackBusy(): Boolean =
-        playbackQueue.isNotEmpty() ||
-            SystemClock.elapsedRealtime() < playbackEndsAtMs.get() + PLAYBACK_TAIL_MARGIN_MS
+    fun playbackRemainingMs(): Long =
+        max(0L, playbackEndsAtMs.get() + PLAYBACK_TAIL_MARGIN_MS - SystemClock.elapsedRealtime())
 
     private fun notePlaybackScheduled(pcmByteCount: Int) {
         val durationMs = pcmByteCount * 1000L / (PLAYBACK_RATE * 2)
@@ -216,7 +222,7 @@ class NativeAudioEngine(
         playbackEndsAtMs.updateAndGet { prev -> max(prev, now) + durationMs }
     }
 
-    fun enqueuePcm24kBase64(base64: String) {
+    fun enqueuePcm24kBase64(base64: String, turnId: Long) {
         if (!running.get() || wearerSpeakingManual) return
         val bytes = try {
             Base64.decode(base64, Base64.DEFAULT)
@@ -225,14 +231,15 @@ class NativeAudioEngine(
         }
         if (bytes.isEmpty()) return
         notePlaybackScheduled(bytes.size)
-        if (!playbackQueue.offer(bytes)) {
+        val chunk = PlaybackChunk(turnId, bytes)
+        if (!playbackQueue.offer(chunk)) {
             playbackQueue.poll()
-            playbackQueue.offer(bytes)
+            playbackQueue.offer(chunk)
         }
     }
 
     /** Plays a subtle 130 ms dual-tone chime into the earpiece when a question is directed at the wearer */
-    fun playQuestionChime() {
+    fun playQuestionChime(turnId: Long) {
         if (!running.get() || wearerSpeakingManual) return
         val noteSamples = (PLAYBACK_RATE * 0.065).toInt()
         val totalSamples = noteSamples * 2
@@ -252,7 +259,24 @@ class NativeAudioEngine(
             }
         }
         notePlaybackScheduled(pcm.size)
-        playbackQueue.offer(pcm)
+        playbackQueue.offer(PlaybackChunk(turnId, pcm))
+    }
+
+    /**
+     * Drops the audio of one turn. The whisper of an earlier turn may still be playing: it goes on.
+     * Turns play in order, so once this turn is audible nothing older is left in the queue.
+     */
+    fun flushTurn(turnId: Long) {
+        if (playingTurnId == turnId) {
+            flushPlayback()
+            return
+        }
+        var bytes = 0L
+        playbackQueue.removeIf { chunk ->
+            (chunk.turnId == turnId).also { if (it) bytes += chunk.pcm.size }
+        }
+        val droppedMs = bytes * 1000L / (PLAYBACK_RATE * 2)
+        playbackEndsAtMs.updateAndGet { max(0L, it - droppedMs) }
     }
 
     private fun pauseTrackIdle() {

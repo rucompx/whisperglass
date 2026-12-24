@@ -1,4 +1,4 @@
-# WhisperGlass v2.5.0 — Technical Architecture
+# WhisperGlass v2.6.0 — Technical Architecture
 
 **WhisperGlass** (`com.whisperglass.app`) is an ultra-low-latency native Kotlin Android simultaneous translator for smart glasses and Bluetooth earpieces. It combines **three on-device ONNX neural models** with the **Gemini Live API (`BidiGenerateContent` WebSocket)** to whisper natural English translations of ambient Turkish speech while muting the wearer's own voice, filtering cafe/music noise, preserving long Turkish SOV sentences, surviving phone sleep/Doze mode, and keeping smart-glasses LEDs off during silence.
 
@@ -20,22 +20,29 @@
         │
         ├──► [WeSpeaker CAM++ INT8 (campplus_int8.onnx, 8.0 MB)]
         │       • Exact Kaldi 80-bin Log-Mel Fbank (Hamming, 32768 scale, 0.97 pre-emph, CMN)
-        │       • Wearer voice rejected on-device (default threshold 0.35, up to 12 online-learned vectors)
+        │       • Wearer voice rejected on-device (default threshold 0.40, up to 12 online-learned vectors)
         │       • 3.5s sticky turn window + 1-tap live "That Was Me — Mute & Learn Voice"
         │
         ▼
-[SpeechSegmentPipeline — Turkish SOV Endpointing + Priority Queue]
+[SpeechSegmentPipeline — Turkish SOV Endpointing + Queue in Order of Speech]
    • Keeps continuous Turkish SOV clauses intact up to 5.5s
-   • 5.5s–10.5s: splits cleanly on first 160 ms natural breath
-   • 10.5s hard cap with 384 ms overlap carry-over (never chops final Turkish verb)
+   • 5.5s–8s: splits on a 352 ms pause; 8s–12s: splits on the first 160 ms breath
+   • 12s hard cap with 384 ms overlap carry-over (never chops final Turkish verb)
    • Distant voice boost (-16 dBFS + 2–4 kHz consonant presence shelf)
-   • Priority Queue: NEAR (Priority 1) jumps ahead of FAR (Priority 2)
+   • Queue: strictly in the order of speech. NEAR / FAR is only a label and a sound setting
+   • SpeakerTracker: tells the people nearby apart (CAM++ clusters, in memory only)
+   • Pieces of one sentence are joined when the same voice goes on; two voices are never joined
         │
         ▼
 [GeminiLiveClient — BidiGenerateContent WebSocket]
    • Model fallback: gemini-live-1 → gemini-4-live → gemini-2.5-flash-native-audio-preview-12-2025
    • 3-level setup fallback (L0 → L1 → L2), temperature=0.2 (anti-assistant lock)
    • Race-free connectionIdGen guard + 55-second silent PCM keepalive (prevents 120s idle 1008 drop)
+        │
+        ▼
+[TurnTracker — One Clip at a Time, Without Dead Time]
+   • The next clip goes out at generationComplete, up to 1.5 s before the whisper ends (NO_INTERRUPTION)
+   • Ignores the late turnComplete of the clip before; time limits for a silent or stalled model
         │
         ▼
 [TurnTranslationGate — Deterministic Post-Filter]
@@ -70,7 +77,9 @@ Implemented in `WhisperForegroundService.kt`:
 | Music/Noise Filter | `android/app/src/main/java/com/whisperglass/app/audio/NeuralSpeechEnhancer.kt` | Streaming GTCRN ONNX inference (STFT/iSTFT) |
 | VAD | `android/app/src/main/java/com/whisperglass/app/audio/SileroVadEngine.kt` | Silero VAD v5 frame speech probability |
 | Speaker ID | `android/app/src/main/java/com/whisperglass/app/audio/NeuralSpeakerVerifier.kt` | Kaldi Fbank + CAM++ INT8 embedding & cosine verification |
-| Segmenter & Queue | `android/app/src/main/java/com/whisperglass/app/audio/SpeechSegmentPipeline.kt` | Turkish SOV clause endpointing, NEAR/FAR priority queue, distant speech normalization |
+| Segmenter & Queue | `android/app/src/main/java/com/whisperglass/app/audio/SpeechSegmentPipeline.kt` | Turkish SOV clause endpointing, queue in order of speech, joining of broken sentences, distant speech normalization |
+| Speakers Nearby | `android/app/src/main/java/com/whisperglass/app/audio/SpeakerTracker.kt` | Speaker numbers from CAM++ embeddings, in memory only |
+| Turn State | `android/app/src/main/java/com/whisperglass/app/network/TurnTracker.kt` | When the next clip may go out |
 | Enrollment | `android/app/src/main/java/com/whisperglass/app/audio/WearerVoiceEnrollmentSession.kt` | Auto-VAD bilingual voice enrollment & instant live voice test |
 | Live Client | `android/app/src/main/java/com/whisperglass/app/network/GeminiLiveClient.kt` | Resilient `BidiGenerateContent` WebSocket, fallback chain, 55s keepalive |
 | Output Gate | `android/app/src/main/java/com/whisperglass/app/network/TurnTranslationGate.kt` | Deterministic `SKIP`, English-in-TR→EN blocker, echo & AI-reply guard |

@@ -1,8 +1,10 @@
 package com.whisperglass.app.replay
 
+import com.whisperglass.app.audio.Endpointing
 import com.whisperglass.app.audio.NeuralSpeakerVerifier
 import com.whisperglass.app.audio.NeuralSpeechEnhancer
 import com.whisperglass.app.audio.SileroVadEngine
+import com.whisperglass.app.audio.SpeakerTracker
 import com.whisperglass.app.audio.SpeechSegmentPipeline
 import java.io.File
 import java.util.concurrent.Executor
@@ -27,6 +29,19 @@ data class ReplayResult(val audioMs: Int, val segments: List<ReplaySegment>) {
     val blocked: List<ReplaySegment> get() = segments.filter { it.blockedAsWearer }
 }
 
+/** One clip as the translator would get it, in sending order. */
+class SentClip(
+    val seqId: Long,
+    val speakerId: Int,
+    /** First and last speech in the clip, as positions in the replayed audio. */
+    val startMs: Int,
+    val endMs: Int,
+    /** Audio position where the (simulated) translator was free and took it. */
+    val sentAtMs: Int,
+    val durationMs: Int,
+    val samples: FloatArray
+)
+
 /**
  * Runs recorded audio through the real on-device chain, off-device and faster than real time:
  * 140 Hz HPF -> GTCRN -> Silero VAD -> Turkish SOV endpointing -> CAM++ own-voice check -> queue.
@@ -37,7 +52,9 @@ data class ReplayResult(val audioMs: Int, val segments: List<ReplaySegment>) {
  */
 class ReplayHarness(
     workDir: File,
-    modelsDir: File = File("src/main/assets/models")
+    modelsDir: File = File("src/main/assets/models"),
+    endpointing: Endpointing = Endpointing(),
+    speakers: SpeakerTracker = SpeakerTracker()
 ) : AutoCloseable {
 
     companion object {
@@ -70,7 +87,7 @@ class ReplayHarness(
     private var audioClockMs = CLOCK_ORIGIN_MS
     private val newChecks = ArrayList<SpeakerCheck>()
 
-    private val pipeline = SpeechSegmentPipeline(
+    internal val pipeline = SpeechSegmentPipeline(
         vad = vad,
         speakerVerifier = verifier,
         speechEnhancer = enhancer,
@@ -78,7 +95,9 @@ class ReplayHarness(
         onSpeakerChecked = { isWearer, simPct, isNear -> newChecks.add(SpeakerCheck(isWearer, simPct, isNear)) },
         onQueueDepthChanged = { },
         clock = { audioClockMs },
-        verifyExecutor = Executor { it.run() }
+        verifyExecutor = Executor { it.run() },
+        endpointing = endpointing,
+        speakers = speakers
     )
 
     var voiceMatchThreshold: Float
@@ -93,19 +112,21 @@ class ReplayHarness(
      * Enrolls the wearer from one recording, the way the in-app enrollment does:
      * 85 Hz HPF, Silero VAD speech frames only, no GTCRN, at most 3.36 s of speech.
      */
-    fun enroll(samples16k: FloatArray, replaceExisting: Boolean): Boolean {
+    fun enroll(samples16k: FloatArray, replaceExisting: Boolean, sameFilters: Boolean = false): Boolean {
         enrollVad.reset()
+        if (sameFilters) enhancer.reset()
+        val hpfAlpha = if (sameFilters) 0.946f else ENROLL_HPF_ALPHA
         val collected = ArrayList<FloatArray>(ENROLL_TARGET_FRAMES)
         var prevX = 0f
         var prevY = 0f
         var trailingSilence = 0
         var pos = 0
         while (pos + FRAME <= samples16k.size && collected.size < ENROLL_TARGET_FRAMES) {
-            val filtered = FloatArray(FRAME)
+            var filtered = FloatArray(FRAME)
             var sumSq = 0.0
             for (i in 0 until FRAME) {
                 val x = samples16k[pos + i]
-                val y = ENROLL_HPF_ALPHA * (prevY + x - prevX)
+                val y = hpfAlpha * (prevY + x - prevX)
                 prevX = x
                 prevY = y
                 filtered[i] = y
@@ -114,6 +135,7 @@ class ReplayHarness(
             pos += FRAME
             val rms = sqrt(sumSq / FRAME)
             val db = if (rms > 1e-6) (20.0 * log10(rms)).toInt().coerceIn(-72, 0) else -72
+            if (sameFilters) filtered = enhancer.processFrame512(filtered)
             val prob = enrollVad.processFrame(filtered)
             if (prob >= ENROLL_VAD_PROB && db >= ENROLL_MIN_DB) {
                 collected.add(filtered)
@@ -137,6 +159,7 @@ class ReplayHarness(
     fun replay(samples16k: FloatArray, tailSilenceMs: Int = 1000): ReplayResult {
         val padded = samples16k.copyOf(samples16k.size + tailSilenceMs * 16)
         val segments = ArrayList<ReplaySegment>()
+        pipeline.joinPieces = false // count the raw pieces; replayLive() measures the joined sentences
         pipeline.start()
         try {
             var pos = 0
@@ -164,6 +187,57 @@ class ReplayHarness(
             pipeline.stop()
         }
         return ReplayResult(audioMs = samples16k.size / 16, segments = segments)
+    }
+
+    /**
+     * Replays one recording against a translator that is busy for a while after each clip, as on the phone:
+     * [modelMs] until the whisper starts, then the whisper plays for [playbackFactor] x the clip length.
+     * The next clip goes out [overlapMs] before the whisper ends (WHISPER_OVERLAP_MS in the service).
+     */
+    fun replayLive(
+        samples16k: FloatArray,
+        modelMs: Int = 900,
+        playbackFactor: Double = 0.8,
+        overlapMs: Int = 1500
+    ): List<SentClip> {
+        val sent = ArrayList<SentClip>()
+        var freeAtMs = 0
+        var whisperEndMs = 0
+        var pos = 0
+        val originMs = audioClockMs
+        pipeline.joinPieces = true
+        pipeline.start()
+        try {
+            val tailEnd = samples16k.size + 90 * 16000
+            var idleSince = samples16k.size
+            while (pos < tailEnd && (pos < samples16k.size || pos - idleSince < 3 * 16000)) {
+                val frame = FloatArray(FRAME) { i -> if (pos + i < samples16k.size) samples16k[pos + i] else 0f }
+                pos += FRAME
+                audioClockMs += FRAME_MS
+                pipeline.feedFrame512(frame)
+                val nowMs = pos / 16
+                if (pipeline.queueSize() > 0) idleSince = maxOf(idleSince, pos)
+                if (nowMs < freeAtMs) continue
+                val u = pipeline.pollNextUtterance(0) ?: continue
+                val pcm = java.nio.ByteBuffer.wrap(u.pcm16kBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                sent.add(
+                    SentClip(
+                        seqId = u.seqId,
+                        speakerId = u.speakerId,
+                        startMs = (u.speechStartMs - originMs).toInt(),
+                        endMs = (u.speechEndMs - originMs).toInt(),
+                        sentAtMs = nowMs,
+                        durationMs = u.durationMs,
+                        samples = FloatArray(pcm.remaining()) { pcm.get(it) / 32768f }
+                    )
+                )
+                whisperEndMs = maxOf(whisperEndMs, nowMs + modelMs) + (u.durationMs * playbackFactor).toInt()
+                freeAtMs = maxOf(nowMs + modelMs, whisperEndMs - overlapMs)
+            }
+        } finally {
+            pipeline.stop()
+        }
+        return sent
     }
 
     override fun close() {

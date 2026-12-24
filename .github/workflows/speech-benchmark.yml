@@ -1,0 +1,84 @@
+name: Speech benchmark
+
+# Real Turkish speech (FLEURS) and real voices (LibriSpeech) through the on-device chain.
+# It compares two versions of the app. It does not call Gemini and needs no key.
+# Every part runs on its own machine, so the whole benchmark takes as long as its slowest part.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'android/app/src/main/java/com/whisperglass/app/audio/**'
+      - 'android/app/src/main/assets/models/**'
+      - 'android/app/src/test/java/com/whisperglass/app/replay/**'
+      - 'scripts/bench/**'
+      - '.github/workflows/speech-benchmark.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  audio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: bench-audio
+          key: bench-audio-${{ hashFiles('scripts/bench/make_bench.py') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          pip install -q numpy soundfile
+          python scripts/bench/make_bench.py bench-audio
+
+  bench:
+    needs: audio
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [clean, pauses, far_noise, dialog, voices]
+        # Settings to compare. The empty one is what the app uses.
+        variant: ['']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/cache/restore@v4
+        with:
+          path: bench-audio
+          key: bench-audio-${{ hashFiles('scripts/bench/make_bench.py') }}
+          fail-on-cache-miss: true
+      - name: Install scoring tools
+        run: |
+          pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -q numpy soundfile faster-whisper "transformers<5" sentencepiece sacremoses jiwer sacrebleu
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: bench-models-v1
+      - name: Run the on-device chain
+        working-directory: android
+        env:
+          WG_BENCH_DIR: ${{ github.workspace }}/bench-audio
+          WG_BENCH_PART: ${{ matrix.part }}
+          WG_BENCH_LABEL: ${{ matrix.variant || 'app settings' }}
+          WG_BENCH_VARIANT: ${{ matrix.variant }}
+        run: ./gradlew testDebugUnitTest --tests '*SpeechBenchmarkTest*' --no-daemon
+      - name: Score
+        run: |
+          python scripts/bench/score_bench.py android/app/build/reports/bench > report.md
+          sed '/<details>/,$d' report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: speech-benchmark-${{ matrix.part }}-${{ strategy.job-index }}
+          path: report.md

@@ -26,7 +26,7 @@ This file gives any AI coding agent (Antigravity, Claude Code, Cursor, Codex, Gi
 whisperglass/
 ├── AGENTS.md                   # This agent handoff guide
 ├── CLAUDE.md                   # Pointer to AGENTS.md for Claude Code
-├── ARCHITECTURE.md             # Full v2.5.0 system & neural pipeline architecture
+├── ARCHITECTURE.md             # Full v2.6.0 system & neural pipeline architecture
 ├── README.md                   # User overview, APK download links & quick start
 ├── android/                    # Native Kotlin Android project (compileSdk 35, minSdk 26, JDK 17)
 │   ├── gradlew / gradlew.bat   # Portable Gradle 8.8 wrapper
@@ -42,12 +42,14 @@ whisperglass/
 │           │   ├── NeuralSpeechEnhancer.kt          # Streaming GTCRN ONNX (n_fft=512, hop=256, periodic sqrt-Hann COLA)
 │           │   ├── SileroVadEngine.kt               # Silero VAD v5 ONNX wrapper (512 samples + 64-sample context)
 │           │   ├── NeuralSpeakerVerifier.kt         # WeSpeaker CAM++ INT8 + exact Kaldi 80-bin Log-Mel Fbank + online learning
-│           │   ├── SpeechSegmentPipeline.kt         # Dual-stream pipeline, Turkish SOV clause endpointing, NEAR(P1)/FAR(P2) priority queue
+│           │   ├── SpeechSegmentPipeline.kt         # Dual-stream pipeline, Turkish SOV clause endpointing, queue in order of speech, joins broken sentences
+│           │   ├── SpeakerTracker.kt                # Speaker 1 / 2 / 3... from CAM++ embeddings (memory only)
 │           │   └── WearerVoiceEnrollmentSession.kt  # Auto-VAD bilingual voice enrollment + instant live TR/EN verifier
 │           ├── config/
 │           │   └── WhisperConfig.kt                 # SharedPreferences persistence (API key, mode, thresholds, musicFilterEnabled, etc.)
 │           ├── network/
 │           │   ├── GeminiLiveClient.kt              # Gemini Live BidiGenerateContent WebSocket, 3-level setup fallback, 55s silent keepalive
+│           │   ├── TurnTracker.kt                   # When the next clip may go out (generationComplete / turnComplete / time limits)
 │           │   └── TurnTranslationGate.kt           # Deterministic SKIP sentinel + TR-vs-EN classifier + echo & AI-reply blocker
 │           ├── prompt/
 │           │   └── PromptEngine.kt                  # Strict translator-only system instructions, Turkish dialect/lyrics/anti-assistant rules
@@ -76,18 +78,23 @@ whisperglass/
    - **DO NOT** feed pre-roll/trailing silence frames into CAM++ — silence poisons Cepstral Mean Normalization (CMN) and drops same-speaker cosine similarity from `~0.67` down to `~0.33`. `SpeechSegmentPipeline` intentionally maintains a separate pure-VAD speech buffer for CAM++.
    - **DO NOT** change the Kaldi Fbank parameters: `Hamming` window, `32768f` int16 amplitude scaling, DC removal before `0.97` pre-emphasis, 80 Mel bins (`20–7600 Hz`), per-utterance CMN.
    - **DO NOT** remove `wrapToPoolBoundary()`. CAM++ has 52 `AveragePool` nodes (window 100, `ceil_mode=1`) after a 2x frame reduction. With a partial last window, ONNX Runtime 1.22 returns NaN or different values on every run. Features must be a multiple of 200 frames.
-   - Default threshold is `0.35f` (stored under key `voiceMatchThreshold_v22`), with up to `12` online-learned templates (`neural_wearer_embeddings_v3.json`).
+   - Default threshold is `0.40f`: in the speech benchmark (LibriSpeech voices) 0.35 muted 9.3% of the clips of other people, 0.40 mutes 5.6%, and the wearer's own voice leaks 3.8% instead of 1.9% (stored under key `voiceMatchThreshold_v22`), with up to `12` online-learned templates (`neural_wearer_embeddings_v3.json`).
 3. **Turkish SOV Long-Speech Endpointing (`SpeechSegmentPipeline.kt`):**
    - Keeps continuous speech intact up to **5.5s** (`SOFT_CLAUSE_SPLIT_FRAMES`), splits on the first **160 ms** natural breath between **5.5s–10.5s**, and hard-splits at **10.5s** (`MAX_SPEECH_FRAMES`) with **384 ms** (`OVERLAP_CARRY_FRAMES`) overlap carry-over so the sentence-final Turkish verb is never severed.
+   - **The queue is in the order of speech. Never sort it by loudness or distance.** NEAR/FAR is only a label and a sound setting: one person moves around the -30 dB line all the time, and sorting by it shuffled conversations (up to v2.5.0).
+   - A pause of 544 ms cuts a piece. The piece then waits until `Endpointing.holdMs` of silence. If the same voice (`SpeakerTracker`) goes on, the pieces become one clip. Never join two voices: the translation would mix two people.
+   - Sentence-end settings live in `Endpointing`. Change them only with a before/after run of the speech benchmark.
 4. **Smart-Glasses Idle LED & Battery (`NativeAudioEngine.kt` & `WhisperForegroundService.kt`):**
    - `AudioTrack` starts paused, wakes on demand with a **60 ms** silent lead-in (`btWakeLeadIn`) so Bluetooth A2DP glasses never clip word #1, and pauses/flushes via `pauseTrackIdle()` (guarded by `playbackLock`) after ~1.08s of silence.
    - `MediaSession` starts in `STATE_PAUSED` (`isActive = false`) and requests `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` only during active playback.
-   - `isPlaybackBusy()` follows the scheduled audio duration (`playbackEndsAtMs` + 250 ms), NOT `isCurrentlyPlaying`. The idle-pause timer keeps `isCurrentlyPlaying` true for ~1.08s; if the queue consumer waits on it, every turn loses ~1s.
+   - `playbackRemainingMs()` follows the scheduled audio duration (`playbackEndsAtMs` + 250 ms), NOT `isCurrentlyPlaying`. The idle-pause timer keeps `isCurrentlyPlaying` true for ~1.08s; if the queue consumer waits on it, every turn loses ~1s.
 5. **Output Gate (`TurnTranslationGate.kt`):**
    - The input transcript arrives in pieces and a rejection is final. Reject mid-stream only on confident English (two or more distinct unambiguous English words). Weak evidence waits for the forced decision.
    - Words in `AMBIGUOUS_WORDS` (`her`, `on`, `at`, `can`, `he`...) are also everyday Turkish words. They count as English only next to an unambiguous English word. Add every new collision there, and add a case to `TurnTranslationGateTest`.
 
 ### Gemini Live API (`GeminiLiveClient.kt`)
+- **No message has a turn id.** `turnComplete` can arrive as late as the end of playback, after the next clip was sent. All turn logic goes through `TurnTracker` (with tests). Screen text goes through `WhisperStateBus.appendTurnText(turnId, ...)`, because Turkish and English pieces alternate.
+- `activityHandling: NO_INTERRUPTION` is needed to send a clip while a whisper is playing. If the server rejects it, the client drops it (`turnExtras`) and waits for the whisper to end, as before.
 - Endpoint: `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=...`
 - Model fallback chain: `gemini-live-1` → `gemini-4-live` → `gemini-2.5-flash-native-audio-preview-12-2025`.
 - **NEVER send `speechConfig.languageCode`** on native-audio models (causes WebSocket close `1007`).
@@ -127,6 +134,7 @@ Release signing reads `WG_STORE_PASS` and `WG_KEY_PASS` from the environment, or
 - A corpus is a folder of WAV files (any sample rate, mono or stereo) plus `corpus.json`. The format is documented at the top of `ReplayCorpus.kt`. Each recording is `other` (must pass), `wearer` (must be muted) or `none` (music/noise: no segment at all).
 - Your own corpus: `WG_CORPUS_DIR=/path/to/corpus ./gradlew testDebugUnitTest --no-daemon`. The report goes to `android/app/build/reports/replay/<name>.md` and to the build log.
 - **Recordings of real people are private. NEVER commit them to this public repository.** Keep the corpus outside the repo (`corpus/` is git-ignored as a safety net).
+- **Speech benchmark** (`scripts/bench/`, workflow `speech-benchmark.yml`): real Turkish sentences (FLEURS) that are clean, broken by pauses, far in noise, or said by three people in a row, and real voices (LibriSpeech). It reports words right, translation score, order, wait, own-voice errors and speaker numbers. It transcribes and translates each clip alone with open models, NOT with Gemini: use it to compare two versions of the app. The datasets are downloaded in CI and never enter the repository.
 - CI builds a synthetic corpus with `scripts/make-synthetic-corpus.sh` (espeak-ng voices, no real person). It proves that speech flows through the chain and guards the endpointing rules. It is NOT evidence of real-world accuracy: formant-synthesis voices are not human speakers.
 - `ReplayHarness.enroll()` copies the constants of `WearerVoiceEnrollmentSession.runAutoEnrollment` (85 Hz HPF, VAD 0.40, -48 dB, 105 frames). If you change one, change the other.
 
@@ -144,5 +152,5 @@ Output APKs:
   1. Increment `versionCode` and update `versionName` in `android/app/build.gradle.kts`.
   2. Update `showWhatsNewDialog()` in `android/app/src/main/java/com/whisperglass/app/ui/MainActivity.kt` (keep 100% English).
   3. Update `README.md` with the new version link.
-  4. Merge to `main`, then run the **Signed release** workflow (Actions tab, or `gh workflow run release.yml`). It runs the tests, builds with the release key, checks signature / certificate / versionCode against the published APK (`scripts/check-release-apk.sh`), replaces `releases/WhisperGlass-latest.apk` on `main` and creates the GitHub Release. `-f publish=false` builds and checks only. `-f test_key=true` signs with a throwaway key and needs no secrets: a different key on every run, so users must uninstall first. Use it only when the owner asks. v2.5.0 was published this way; the next release-key version also needs one uninstall.
+  4. Merge to `main`, then run the **Signed release** workflow (Actions tab, or `gh workflow run release.yml`). It runs the tests, builds with the release key, checks signature / certificate / versionCode against the published APK (`scripts/check-release-apk.sh`), replaces `releases/WhisperGlass-latest.apk` on `main` and creates the GitHub Release. `-f publish=false` builds and checks only. `-f test_key=true` signs with a throwaway key and needs no secrets: a different key on every run, so users must uninstall first. Use it only when the owner asks. v2.5.0 and v2.6.0 were published this way; the next release-key version also needs one uninstall.
   5. The workflow needs the repository secrets `WG_KEYSTORE_B64`, `WG_STORE_PASS` and `WG_KEY_PASS`. Only the repository owner sets them. NEVER print them in a log or add them to a `pull_request` workflow.
