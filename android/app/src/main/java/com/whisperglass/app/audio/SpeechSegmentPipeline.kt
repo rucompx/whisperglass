@@ -46,11 +46,12 @@ data class Endpointing(
     val holdMs: Int = 900,
     /** From here on a shorter pause is enough. */
     val softFrames: Int = 172, // 5.5 s
-    val softPauseFrames: Int = 5, // 160 ms
-    val lateFrames: Int = 172,
-    val latePauseFrames: Int = 5,
+    val softPauseFrames: Int = 11, // 352 ms
+    /** From here on a breath is enough. */
+    val lateFrames: Int = 250, // 8 s
+    val latePauseFrames: Int = 5, // 160 ms
     /** Non-stop speech is split here, with overlap. */
-    val hardMaxFrames: Int = 328 // 10.5 s
+    val hardMaxFrames: Int = 375 // 12 s
 )
 
 /**
@@ -506,6 +507,11 @@ class SpeechSegmentPipeline(
             trailingSilenceMs = timing.trailingSilenceMs,
             overlapMs = timing.overlapMs
         )
+        enqueue(utterance)
+    }
+
+    /** Adds a finished piece at the end of the queue. */
+    internal fun enqueue(utterance: QueuedUtterance) {
         var droppedMs = 0
         var depth = 0
         synchronized(queueLock) {

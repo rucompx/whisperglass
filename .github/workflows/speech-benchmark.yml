@@ -41,7 +41,7 @@ jobs:
       matrix:
         part: [clean, pauses, far_noise, dialog]
         # Settings to compare. The empty one is what the app uses.
-        variant: ['', 'holdMs=544', 'softPauseFrames=11,lateFrames=250,latePauseFrames=5,hardMaxFrames=375']
+        variant: ['']
         include:
           - { part: voices, variant: '' }
           - { part: voices, variant: 'sameFilters=1,join=48,short=38' }

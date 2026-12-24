@@ -70,19 +70,19 @@ class SpeechBenchmarkTest {
     }
 
     /** WG_BENCH_VARIANT compares sentence-end settings, for example "holdMs=600,softPauseFrames=11". */
-    private val v: Map<String, Int> = (System.getenv("WG_BENCH_VARIANT") ?: "").split(",").filter { "=" in it }
+    private val settings: Map<String, Int> = (System.getenv("WG_BENCH_VARIANT") ?: "").split(",").filter { "=" in it }
         .associate { it.substringBefore("=").trim() to it.substringAfter("=").trim().toInt() }
 
     private fun variant(): Endpointing {
         val d = Endpointing()
         return Endpointing(
-            endSilenceFrames = v["endSilenceFrames"] ?: d.endSilenceFrames,
-            holdMs = v["holdMs"] ?: d.holdMs,
-            softFrames = v["softFrames"] ?: d.softFrames,
-            softPauseFrames = v["softPauseFrames"] ?: d.softPauseFrames,
-            lateFrames = v["lateFrames"] ?: d.lateFrames,
-            latePauseFrames = v["latePauseFrames"] ?: d.latePauseFrames,
-            hardMaxFrames = v["hardMaxFrames"] ?: d.hardMaxFrames
+            endSilenceFrames = settings["endSilenceFrames"] ?: d.endSilenceFrames,
+            holdMs = settings["holdMs"] ?: d.holdMs,
+            softFrames = settings["softFrames"] ?: d.softFrames,
+            softPauseFrames = settings["softPauseFrames"] ?: d.softPauseFrames,
+            lateFrames = settings["lateFrames"] ?: d.lateFrames,
+            latePauseFrames = settings["latePauseFrames"] ?: d.latePauseFrames,
+            hardMaxFrames = settings["hardMaxFrames"] ?: d.hardMaxFrames
         )
     }
 
@@ -126,7 +126,7 @@ class SpeechBenchmarkTest {
     }
 
     private fun tracker(): SpeakerTracker =
-        if ("join" in v) SpeakerTracker(v.getValue("join") / 100f, v.getValue("short") / 100f) else SpeakerTracker()
+        if ("join" in settings) SpeakerTracker(settings.getValue("join") / 100f, settings.getValue("short") / 100f) else SpeakerTracker()
 
     private class Tally {
         var total = 0
@@ -143,7 +143,7 @@ class SpeechBenchmarkTest {
         list.forEachObject { v ->
             ReplayHarness(workDir = tmp.newFolder("v" + v.getString("id"))).use { h ->
                 fun wav(name: String) = WavIo.read16kMono(File(dir, name))
-                if (!h.enroll(wav(v.getString("enroll")), replaceExisting = true, sameFilters = v["sameFilters"] == 1)) {
+                if (!h.enroll(wav(v.getString("enroll")), replaceExisting = true, sameFilters = settings["sameFilters"] == 1)) {
                     enrollFailed++
                     return@forEachObject
                 }

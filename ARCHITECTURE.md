@@ -26,8 +26,8 @@
         ▼
 [SpeechSegmentPipeline — Turkish SOV Endpointing + Queue in Order of Speech]
    • Keeps continuous Turkish SOV clauses intact up to 5.5s
-   • 5.5s–10.5s: splits cleanly on first 160 ms natural breath
-   • 10.5s hard cap with 384 ms overlap carry-over (never chops final Turkish verb)
+   • 5.5s–8s: splits on a 352 ms pause; 8s–12s: splits on the first 160 ms breath
+   • 12s hard cap with 384 ms overlap carry-over (never chops final Turkish verb)
    • Distant voice boost (-16 dBFS + 2–4 kHz consonant presence shelf)
    • Queue: strictly in the order of speech. NEAR / FAR is only a label and a sound setting
    • SpeakerTracker: tells the people nearby apart (CAM++ clusters, in memory only)

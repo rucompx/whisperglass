@@ -87,7 +87,7 @@ class ReplayHarness(
     private var audioClockMs = CLOCK_ORIGIN_MS
     private val newChecks = ArrayList<SpeakerCheck>()
 
-    private val pipeline = SpeechSegmentPipeline(
+    internal val pipeline = SpeechSegmentPipeline(
         vad = vad,
         speakerVerifier = verifier,
         speechEnhancer = enhancer,

@@ -243,7 +243,15 @@ class NeuralSpeakerVerifier(modelFile: File, private val profileFile: File) {
     fun computeEmbedding(audio: FloatArray): FloatArray? {
         val rawFbank = computeKaldiFbank80(audio) ?: return null
         if (rawFbank.size / N_MELS < 12) return null
-        val fbank = wrapToPoolBoundary(rawFbank)
+        // On some processors (seen on Intel Xeon 6975P: 400 and 1000 frames) ONNX Runtime returns NaN for
+        // single input lengths. Another length of the same speech works, so try up to two longer ones.
+        for (extraBlocks in 0..2) {
+            runModel(wrapToPoolBoundary(rawFbank, extraBlocks))?.let { return it }
+        }
+        return null
+    }
+
+    private fun runModel(fbank: FloatArray): FloatArray? {
         val numFrames = fbank.size / N_MELS
 
         var tensor: OnnxTensor? = null
@@ -265,9 +273,9 @@ class NeuralSpeakerVerifier(modelFile: File, private val profileFile: File) {
     }
 
     /** Repeats the (already mean-normalized) frames from the start up to the next multiple of 200 frames. */
-    private fun wrapToPoolBoundary(fbank: FloatArray): FloatArray {
+    private fun wrapToPoolBoundary(fbank: FloatArray, extraBlocks: Int = 0): FloatArray {
         val frames = fbank.size / N_MELS
-        val aligned = (frames + POOL_ALIGN_FRAMES - 1) / POOL_ALIGN_FRAMES * POOL_ALIGN_FRAMES
+        val aligned = ((frames + POOL_ALIGN_FRAMES - 1) / POOL_ALIGN_FRAMES + extraBlocks) * POOL_ALIGN_FRAMES
         if (aligned == frames) return fbank
         return FloatArray(aligned * N_MELS) { i -> fbank[i % fbank.size] }
     }
