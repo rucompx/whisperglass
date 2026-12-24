@@ -39,13 +39,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [clean, pauses, far_noise, dialog]
+        part: [clean, pauses, far_noise, dialog, voices]
         # Settings to compare. The empty one is what the app uses.
         variant: ['']
-        include:
-          - { part: voices, variant: '' }
-          - { part: voices, variant: 'sameFilters=1,join=48,short=38' }
-          - { part: voices, variant: 'sameFilters=1,join=52,short=42' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4

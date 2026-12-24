@@ -158,13 +158,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun showWhatsNewDialog() {
         val message = """
-            • Please enroll your voice again — Voice recognition had a bug that could store a wrong voice profile. It is fixed, and it needs one new recording of your voice (about 4 seconds).
+            • Conversations stay in order — Translations now follow the order in which people spoke. Loud speech no longer jumps ahead of quiet speech.
 
-            • More reliable own-voice mute — The app now gives the same voice match result every time, for short and long sentences.
+            • Broken sentences are joined — When a person pauses for a moment and goes on, the app translates the parts together.
 
-            • Fewer missed translations — Turkish sentences that start with words such as "Her", "On" or "Can" are no longer mistaken for English.
+            • It tells people apart — The transcript shows Speaker 1, Speaker 2 and so on. This happens on your phone, and no voice of another person is stored.
 
-            • Faster in long conversations — The app no longer waits about one second between two translated sentences.
+            • Less waiting — The next sentence is translated while the last whisper is still playing.
+
+            • Fewer people muted by mistake — The own-voice threshold is now 40%. If your own voice is translated, lower it in Settings.
         """.trimIndent()
 
         AlertDialog.Builder(this)
