@@ -24,7 +24,7 @@ enum class GateSensitivity(val id: String, val label: String) {
 
 data class WhisperConfig(
     val apiKey: String = "",
-    val model: String = "gemini-live-1",
+    val model: String = DEFAULT_MODEL,
     val apiVersion: String = "v1beta",
     val voiceName: String = "Kore",
     val mode: WhisperMode = WhisperMode.TR_TO_EN,
@@ -46,6 +46,9 @@ data class WhisperConfig(
     val useBluetoothSco: Boolean = false,
     val musicFilterEnabled: Boolean = true
 )
+
+/** Translates while people speak. See GeminiLiveClient for why this is not gemini-4-live-translate. */
+const val DEFAULT_MODEL = "gemini-3.5-live-translate-preview"
 
 object ConfigStore {
     private const val PREFS = "whisperglass_prefs"
@@ -69,7 +72,7 @@ object ConfigStore {
         val mode = WhisperMode.fromId(storedMode)
         return WhisperConfig(
             apiKey = p.getString("apiKey", "") ?: "",
-            model = p.getString("model", "gemini-live-1") ?: "gemini-live-1",
+            model = p.getString("model_v27", DEFAULT_MODEL) ?: DEFAULT_MODEL,
             apiVersion = p.getString("apiVersion", "v1beta") ?: "v1beta",
             voiceName = p.getString("voiceName", "Kore") ?: "Kore",
             mode = mode,
@@ -96,7 +99,7 @@ object ConfigStore {
     fun save(context: Context, c: WhisperConfig) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("apiKey", c.apiKey)
-            .putString("model", c.model)
+            .putString("model_v27", c.model)
             .putString("apiVersion", c.apiVersion)
             .putString("voiceName", c.voiceName)
             .putString("mode_v12", c.mode.id)

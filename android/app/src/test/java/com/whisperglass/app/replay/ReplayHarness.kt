@@ -1,6 +1,7 @@
 package com.whisperglass.app.replay
 
 import com.whisperglass.app.audio.Endpointing
+import com.whisperglass.app.audio.LiveStreamGate
 import com.whisperglass.app.audio.NeuralSpeakerVerifier
 import com.whisperglass.app.audio.NeuralSpeechEnhancer
 import com.whisperglass.app.audio.SileroVadEngine
@@ -238,6 +239,40 @@ class ReplayHarness(
             pipeline.stop()
         }
         return sent
+    }
+
+    /** What the live translator gets: one continuous stream, sent while people speak. */
+    class LiveStream(val samples: FloatArray, val chunksWithSpeech: Int, val speechFrames: Int, val mutedFrames: Int)
+
+    fun replayStream(samples16k: FloatArray, tailSilenceMs: Int = 2000): LiveStream {
+        val sent = java.io.ByteArrayOutputStream()
+        var speechChunks = 0
+        pipeline.live = LiveStreamGate(send = { pcm, hasSpeech ->
+            sent.write(pcm)
+            if (hasSpeech) speechChunks++
+            true
+        })
+        pipeline.start()
+        var speech = 0
+        var muted = 0
+        try {
+            var pos = 0
+            while (pos < samples16k.size + tailSilenceMs * 16) {
+                val frame = FloatArray(FRAME) { i -> if (pos + i < samples16k.size) samples16k[pos + i] else 0f }
+                pos += FRAME
+                audioClockMs += FRAME_MS
+                pipeline.feedFrame512(frame)
+                if (pipeline.isTalking) {
+                    speech++
+                    if (pipeline.isWearerTalking) muted++
+                }
+            }
+        } finally {
+            pipeline.stop()
+            pipeline.live = null
+        }
+        val pcm = java.nio.ByteBuffer.wrap(sent.toByteArray()).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        return LiveStream(FloatArray(pcm.remaining()) { pcm.get(it) / 32768f }, speechChunks, speech, muted)
     }
 
     override fun close() {

@@ -31,6 +31,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.whisperglass.app.BuildConfig
 import com.whisperglass.app.R
+import com.whisperglass.app.audio.LiveStreamGate
 import com.whisperglass.app.audio.NativeAudioEngine
 import com.whisperglass.app.audio.NeuralSpeakerVerifier
 import com.whisperglass.app.audio.NeuralSpeechEnhancer
@@ -59,6 +60,7 @@ class WhisperForegroundService : Service() {
         // The model needs about this long to start talking, so the next clip goes out this much earlier.
         private const val WHISPER_OVERLAP_MS = 1500L
         private const val LATE_TRANSCRIPT_MS = 150L
+        private val YOU_WORD = Regex("\\b(you|your|yours)\\b", RegexOption.IGNORE_CASE)
 
         const val ACTION_START = "com.whisperglass.ACTION_START"
         const val ACTION_STOP = "com.whisperglass.ACTION_STOP"
@@ -151,6 +153,11 @@ class WhisperForegroundService : Service() {
     @Volatile private var previousTurn = LiveTurn(0L, "AMBIENT", 0L)
     private var turnCounter = 0L
 
+    // Continuous translation: no clips and no turns, only a stream in and a stream out.
+    private val liveTranscript = LiveTranscript { ++turnCounter }
+    @Volatile private var liveSpeechStartedMs = 0L
+    @Volatile private var lastAlertedLine = 0L
+
     private var currentConfig: WhisperConfig = WhisperConfig()
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
     @Volatile private var questionAlertedThisTurn = false
@@ -206,7 +213,7 @@ class WhisperForegroundService : Service() {
                 audioEngine?.wearerSpeakingManual = next
                 if (next) {
                     audioEngine?.flushPlayback()
-                    pipeline?.resetSegmentation()
+                    pipeline?.onMicPaused()
                 }
                 WhisperStateBus.update { it.copy(wearerSpeaking = next) }
                 refreshNotification()
@@ -215,7 +222,7 @@ class WhisperForegroundService : Service() {
             ACTION_TOGGLE_MIC_MUTE -> {
                 val next = !WhisperStateBus.state.value.micMuted
                 audioEngine?.micMuted = next
-                if (next) pipeline?.resetSegmentation()
+                if (next) pipeline?.onMicPaused()
                 WhisperStateBus.update { it.copy(micMuted = next) }
                 refreshNotification()
                 return START_STICKY
@@ -394,6 +401,15 @@ class WhisperForegroundService : Service() {
                 )
                 turnGate = gate
 
+                val streamGate = LiveStreamGate(
+                    send = { pcm, hasSpeech -> liveClient?.sendLiveAudio(pcm, hasSpeech) == true },
+                    onSpeechStart = {
+                        // Measure only from silence: while a whisper plays, the next audio is not an answer yet.
+                        if (audioEngine?.isCurrentlyPlaying != true) liveSpeechStartedMs = SystemClock.elapsedRealtime()
+                    },
+                    onIdle = { liveClient?.onStreamIdle() }
+                )
+
                 val client = GeminiLiveClient(
                     onState = { st, detail ->
                         WhisperStateBus.update {
@@ -411,11 +427,26 @@ class WhisperForegroundService : Service() {
                             }
                         }
                     },
-                    onAudioPcm24k = { b64 ->
+                    onAudioPcm24k = audio@{ b64 ->
+                        if (pipeline?.live != null) {
+                            if (streamGate.isOwnVoiceEcho()) return@audio
+                            val audible = audioEngine?.enqueuePcm24kBase64(b64, 0L) == true
+                            val since = liveSpeechStartedMs
+                            if (audible && since > 0L) {
+                                liveSpeechStartedMs = 0L
+                                val ms = (SystemClock.elapsedRealtime() - since).toInt()
+                                if (ms < 20_000) WhisperStateBus.update { it.copy(latencyMs = ms) }
+                            }
+                            return@audio
+                        }
                         turnTracker.onServerContent(isOutput = true)
                         turnGate?.onAudioChunk(b64)
                     },
-                    onInputTranscript = { delta ->
+                    onInputTranscript = heard@{ delta ->
+                        if (pipeline?.live != null) {
+                            onLiveHeard(delta)
+                            return@heard
+                        }
                         // Transcripts have no guaranteed order. Text that arrives sooner than the network can
                         // answer the new clip still belongs to the clip before it.
                         val current = currentTurn
@@ -435,6 +466,10 @@ class WhisperForegroundService : Service() {
                         )
                     },
                     onOutputTranscript = { delta ->
+                        if (pipeline?.live != null) {
+                            if (!streamGate.isOwnVoiceEcho()) onLiveWhisper(delta)
+                            return@GeminiLiveClient
+                        }
                         turnTracker.onServerContent(isOutput = true)
                         val turn = currentTurn
                         val keep = turnGate?.onOutputTranscript(delta) ?: true
@@ -459,12 +494,13 @@ class WhisperForegroundService : Service() {
                         refreshNotification(latest)
                     },
                     onInterrupted = {
-                        audioEngine?.flushTurn(currentTurn.id)
+                        if (pipeline?.live == null) audioEngine?.flushTurn(currentTurn.id)
                     },
                     onGenerationComplete = { turnTracker.onGenerationComplete() },
                     onTurnComplete = { turnTracker.onTurnComplete() },
                     onWaitingForInput = { turnTracker.onWaitingForInput() },
                     onConnectionLost = { turnTracker.onConnectionLost() },
+                    onReady = { streaming -> pipeline?.live = if (streaming) streamGate else null },
                     onLatencyMs = { ms ->
                         WhisperStateBus.update { it.copy(latencyMs = ms) }
                     },
@@ -496,6 +532,8 @@ class WhisperForegroundService : Service() {
                 segPipeline.start()
                 engine.start(cfg.useBluetoothSco)
                 client.connect(cfg, enrolledVoiceActive = verifier.hasProfile())
+                // Speech during the first connection waits in the gate and is not lost.
+                if (client.isStreaming()) segPipeline.live = streamGate
                 startQueueConsumerThread()
 
                 WhisperStateBus.addLog(
@@ -518,6 +556,40 @@ class WhisperForegroundService : Service() {
         }
     }
 
+    private fun onLiveHeard(delta: String) {
+        val pipe = pipeline
+        val who = pipe?.liveSpeakerId?.takeIf { it > SpeakerTracker.UNKNOWN }?.toString() ?: "?"
+        val range = if (pipe?.liveIsNear != false) "NEAR" else "FAR"
+        WhisperStateBus.appendTurnText(
+            turnId = liveTranscript.onHeard(delta, SystemClock.elapsedRealtime()),
+            isWhisper = false,
+            label = "SPEAKER $who ($range)",
+            delta = delta,
+            timestamp = nowStr()
+        )
+    }
+
+    private fun onLiveWhisper(delta: String) {
+        val line = liveTranscript.onWhisper(delta, SystemClock.elapsedRealtime())
+        WhisperStateBus.appendTurnText(
+            turnId = line,
+            isWhisper = true,
+            label = "WHISPER",
+            delta = delta,
+            timestamp = nowStr()
+        )
+        val latest = WhisperStateBus.state.value.latestWhisper
+        // The translation model cannot add "Question for you", so the text itself has to show it.
+        val asksYou = pipeline?.liveIsNear == true && delta.contains('?') && YOU_WORD.containsMatchIn(latest)
+        if (asksYou && line != lastAlertedLine) {
+            lastAlertedLine = line
+            audioEngine?.playQuestionChime(0L)
+            triggerGentleHaptic()
+        }
+        WhisperStateBus.update { it.copy(questionForWearerAlert = line == lastAlertedLine) }
+        refreshNotification(latest)
+    }
+
     /**
      * Sends the clips one by one, in the order of speech. The next clip goes out when the model has finished
      * generating the last one and the whisper is almost over, so the next translation is ready in time.
@@ -530,7 +602,7 @@ class WhisperForegroundService : Service() {
                 while (sessionActive.get()) {
                     val client = liveClient
                     val segPipe = pipeline
-                    if (client == null || segPipe == null || !client.isReady() ||
+                    if (client == null || segPipe == null || !client.isReady() || segPipe.live != null ||
                         WhisperStateBus.state.value.wearerSpeaking
                     ) {
                         Thread.sleep(100L)
