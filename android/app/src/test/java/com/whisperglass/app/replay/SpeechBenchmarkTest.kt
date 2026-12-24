@@ -40,8 +40,9 @@ class SpeechBenchmarkTest {
                 val waits = JSONArray()
                 for (r in 0 until refs.length()) {
                     val end = refs.getJSONObject(r).getInt("endMs")
-                    // How long the sentence waited after its last word until a clip was cut and ready.
-                    clips.map { it.readyAtMs }.filter { it >= end - 200 }.minOrNull()?.let { waits.put(maxOf(0, it - end)) }
+                    // How long after its last word the sentence went to the translator (waiting for a pause,
+                    // and for earlier translations to finish).
+                    clips.map { it.sentAtMs }.filter { it >= end - 200 }.minOrNull()?.let { waits.put(maxOf(0, it - end)) }
                 }
                 items.put(
                     JSONObject().put("file", file).put("scenario", item.getString("scenario")).put("refs", refs)
@@ -67,10 +68,14 @@ class SpeechBenchmarkTest {
         val own = Tally()
         val others = Tally()
         val reply = Tally()
+        var enrollFailed = 0
         list.forEachObject { v ->
             ReplayHarness(workDir = tmp.newFolder("v" + v.getString("id"))).use { h ->
                 fun wav(name: String) = WavIo.read16kMono(File(dir, name))
-                check(h.enroll(wav(v.getString("enroll")), replaceExisting = true)) { "enrollment failed" }
+                if (!h.enroll(wav(v.getString("enroll")), replaceExisting = true)) {
+                    enrollFailed++
+                    return@forEachObject
+                }
                 val ownFiles = v.getJSONArray("own")
                 for (i in 0 until ownFiles.length()) {
                     for (s in h.replay(wav(ownFiles.getString(i))).segments) {
@@ -100,6 +105,7 @@ class SpeechBenchmarkTest {
             }
         }
         return JSONObject().put("own", own.json()).put("others", others.json()).put("reply", reply.json())
+            .put("enrollFailed", enrollFailed)
     }
 
     private fun JSONArray.forEachObject(block: (JSONObject) -> Unit) {

@@ -67,6 +67,7 @@ if v:
     for key, label in (("own", "Own voice that leaked to translation"), ("others", "Other people muted by mistake"), ("reply", "Other person muted when they answer the wearer")):
         t, bad = v[key]["total"], v[key]["wrong"]
         print(f"| {label} | {bad}/{t} ({100 * bad / max(1, t):.1f}%) |")
+    print(f"\nEnrollment failed for {v['enrollFailed']} voice(s).")
     own, oth = np.array(v["own"]["sims"]), np.array(v["others"]["sims"])
     print(f"\nSimilarity: own median {np.median(own):.0f} (p10 {np.percentile(own, 10):.0f}), others median {np.median(oth):.0f} (p90 {np.percentile(oth, 90):.0f}, max {oth.max():.0f}).")
     best = min(range(15, 75), key=lambda t: np.mean(own < t) + np.mean(oth >= t))
