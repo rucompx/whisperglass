@@ -19,6 +19,18 @@ jobs:
   bench:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: default
+            variant: ''
+          - name: no-hold
+            variant: 'holdMs=544'
+          - name: longer-sentences
+            variant: 'softPauseFrames=11,lateFrames=250,latePauseFrames=5,hardMaxFrames=375'
+          - name: longer-sentences-hold-700
+            variant: 'holdMs=700,softPauseFrames=11,lateFrames=250,latePauseFrames=5,hardMaxFrames=375'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -43,7 +55,8 @@ jobs:
         working-directory: android
         env:
           WG_BENCH_DIR: ${{ runner.temp }}/bench
-          WG_BENCH_LABEL: ${{ github.event.pull_request.head.sha || github.sha }}
+          WG_BENCH_LABEL: ${{ matrix.name }} (${{ github.event.pull_request.head.sha || github.sha }})
+          WG_BENCH_VARIANT: ${{ matrix.variant }}
         run: ./gradlew testDebugUnitTest --tests '*SpeechBenchmarkTest*' --no-daemon
       - name: Score
         run: |
@@ -52,5 +65,5 @@ jobs:
           cat report.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: speech-benchmark
+          name: speech-benchmark-${{ matrix.name }}
           path: report.md

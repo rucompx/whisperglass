@@ -36,7 +36,12 @@ class GeminiLiveClient(
     private val onInputTranscript: (chunk: String) -> Unit,
     private val onOutputTranscript: (chunk: String) -> Unit,
     private val onInterrupted: () -> Unit,
+    /** The model finished the translation. The audio may still be playing on the phone. */
+    private val onGenerationComplete: () -> Unit,
     private val onTurnComplete: () -> Unit,
+    /** The server waits for more speech and will not answer the last clip. */
+    private val onWaitingForInput: () -> Unit,
+    private val onConnectionLost: () -> Unit,
     private val onLatencyMs: (ms: Int) -> Unit,
     private val onLog: (msg: String) -> Unit
 ) {
@@ -71,6 +76,10 @@ class GeminiLiveClient(
     @Volatile private var resumptionHandle: String? = null
     @Volatile private var useProactiveCurrent = false
     @Volatile private var setupLevel = 0
+
+    // Newer setup fields at level 0: no interruption by the next clip, and language hints for the transcript.
+    // If the server rejects the setup, they are the first thing to go, before the level steps down.
+    @Volatile private var turnExtras = true
     @Volatile private var reconnectAttempt = 0
     @Volatile private var lastSpeechSentAt = 0L
     @Volatile private var lastClientMsgAt = 0L
@@ -131,8 +140,17 @@ class GeminiLiveClient(
 
     private fun currentModel(): String = modelChain.getOrElse(modelIndex) { "gemini-live-1" }
 
+    /**
+     * True when the next clip can be sent while the previous whisper is still playing. Without
+     * NO_INTERRUPTION the start of a clip would cut the whisper off.
+     */
+    fun supportsOverlap(): Boolean = setupLevel == 0 && turnExtras
+
     private fun advanceFallback() {
-        if (setupLevel < 2) {
+        if (setupLevel == 0 && turnExtras) {
+            turnExtras = false
+            resumptionHandle = null
+        } else if (setupLevel < 2) {
             setupLevel++
             useProactiveCurrent = false
             resumptionHandle = null
@@ -154,6 +172,7 @@ class GeminiLiveClient(
         hasEnrolledVoice = enrolledVoiceActive
         useProactiveCurrent = cfg.proactiveAudio
         setupLevel = 0
+        turnExtras = true
         resumptionHandle = null
         reconnectAttempt = 0
         active.set(true)
@@ -191,6 +210,7 @@ class GeminiLiveClient(
         val previous = ws
         ws = null
         try { previous?.close(1000, "reconnecting") } catch (_: Throwable) {}
+        onConnectionLost()
 
         val modelLabel = currentModel()
         val encodedKey = URLEncoder.encode(cfg.apiKey.trim(), "UTF-8")
@@ -237,7 +257,7 @@ class GeminiLiveClient(
 
                 val wasReady = isSetupComplete
                 isSetupComplete = false
-                onTurnComplete()
+                onConnectionLost()
 
                 val cleanReason = reason.trim().ifBlank { "code $code" }
                 onLog("WS closed ($code · $modelLabel): $cleanReason")
@@ -291,7 +311,7 @@ class GeminiLiveClient(
                 mainHandler.removeCallbacks(inactivityKeepaliveRunnable)
 
                 isSetupComplete = false
-                onTurnComplete()
+                onConnectionLost()
 
                 val httpCode = response?.code
                 val errDetail = t.message ?: response?.message ?: "Network error"
@@ -350,7 +370,15 @@ class GeminiLiveClient(
         val setup = JSONObject()
             .put("model", modelPath)
             .put("generationConfig", generationConfig)
-            .put("inputAudioTranscription", JSONObject())
+            .put(
+                "inputAudioTranscription",
+                // A hint for the transcript only. This is NOT speechConfig.languageCode, which is not allowed.
+                if (setupLevel == 0 && turnExtras) {
+                    JSONObject().put("languageCodes", JSONArray().put("tr-TR").put("en-US"))
+                } else {
+                    JSONObject()
+                }
+            )
             .put("outputAudioTranscription", JSONObject())
 
         if (setupLevel < 2) {
@@ -362,10 +390,9 @@ class GeminiLiveClient(
 
         if (setupLevel == 0) {
             val vadConfig = JSONObject().put("disabled", true)
-            setup.put(
-                "realtimeInputConfig",
-                JSONObject().put("automaticActivityDetection", vadConfig)
-            )
+            val realtimeInput = JSONObject().put("automaticActivityDetection", vadConfig)
+            if (turnExtras) realtimeInput.put("activityHandling", "NO_INTERRUPTION")
+            setup.put("realtimeInputConfig", realtimeInput)
         }
 
         if (!isTranslateOnly) {
@@ -416,6 +443,7 @@ class GeminiLiveClient(
             val current = ws
             ws = null
             try { current?.close(1000, "goAway-resumption") } catch (_: Throwable) {}
+            onConnectionLost()
             scheduleReconnect(200L, "Renewing session...")
             return
         }
@@ -452,10 +480,13 @@ class GeminiLiveClient(
             }
         }
 
-        if (sc.optBoolean("turnComplete", false)) {
-            awaitingFirstAudio = false
-            onTurnComplete()
-        }
+        // One message can hold several of these. Keep the order: generation first, then the turn.
+        val generationDone = sc.optBoolean("generationComplete", false)
+        val turnDone = sc.optBoolean("turnComplete", false)
+        if (generationDone || turnDone) awaitingFirstAudio = false
+        if (generationDone) onGenerationComplete()
+        if (turnDone) onTurnComplete()
+        if (!generationDone && !turnDone && sc.optBoolean("waitingForInput", false)) onWaitingForInput()
     }
 
     fun sendUtteranceSegment(pcm16kBytes: ByteArray): Boolean {
@@ -546,7 +577,7 @@ class GeminiLiveClient(
         val current = ws
         ws = null
         try { current?.close(1000, "user-stop") } catch (_: Throwable) {}
-        onTurnComplete()
+        onConnectionLost()
         onState("idle", "Stopped")
     }
 }

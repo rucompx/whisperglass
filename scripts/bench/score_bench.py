@@ -61,6 +61,14 @@ for sc in ("clean", "pauses", "far_noise", "dialog"):
     chrf = sacrebleu.corpus_chrf(trs, [ens]).score
     print(f"| {sc} | {n} | {100 * (1 - wer):.1f}% | {chrf:.1f} | {clips / n:.2f} | {inv} | {np.median(waits):.0f} / {np.percentile(waits, 90):.0f} ms |")
 
+s = data.get("speakers")
+if s:
+    print("\n| Telling 3 people apart | Result |\n|---|---|")
+    print(f"| Clip got the number of another person | {s['wrong']}/{s['clips']} |")
+    print(f"| Clip holds two people | {s['mixed']}/{s['clips']} |")
+    print(f"| Too short to tell | {s['unknown']}/{s['clips']} |")
+    print(f"| Numbers used for 3 people | {s['numbers'] / max(1, s['groups']):.1f} |")
+
 v = data["voices"]
 if v:
     print("\n| Own-voice check | Result |\n|---|---|")

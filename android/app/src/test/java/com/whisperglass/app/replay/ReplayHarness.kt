@@ -1,5 +1,6 @@
 package com.whisperglass.app.replay
 
+import com.whisperglass.app.audio.Endpointing
 import com.whisperglass.app.audio.NeuralSpeakerVerifier
 import com.whisperglass.app.audio.NeuralSpeechEnhancer
 import com.whisperglass.app.audio.SileroVadEngine
@@ -30,8 +31,10 @@ data class ReplayResult(val audioMs: Int, val segments: List<ReplaySegment>) {
 /** One clip as the translator would get it, in sending order. */
 class SentClip(
     val seqId: Long,
-    /** Audio position where the pipeline had the clip ready. */
-    val readyAtMs: Int,
+    val speakerId: Int,
+    /** First and last speech in the clip, as positions in the replayed audio. */
+    val startMs: Int,
+    val endMs: Int,
     /** Audio position where the (simulated) translator was free and took it. */
     val sentAtMs: Int,
     val durationMs: Int,
@@ -48,7 +51,8 @@ class SentClip(
  */
 class ReplayHarness(
     workDir: File,
-    modelsDir: File = File("src/main/assets/models")
+    modelsDir: File = File("src/main/assets/models"),
+    endpointing: Endpointing = Endpointing()
 ) : AutoCloseable {
 
     companion object {
@@ -89,7 +93,8 @@ class ReplayHarness(
         onSpeakerChecked = { isWearer, simPct, isNear -> newChecks.add(SpeakerCheck(isWearer, simPct, isNear)) },
         onQueueDepthChanged = { },
         clock = { audioClockMs },
-        verifyExecutor = Executor { it.run() }
+        verifyExecutor = Executor { it.run() },
+        endpointing = endpointing
     )
 
     var voiceMatchThreshold: Float
@@ -148,6 +153,7 @@ class ReplayHarness(
     fun replay(samples16k: FloatArray, tailSilenceMs: Int = 1000): ReplayResult {
         val padded = samples16k.copyOf(samples16k.size + tailSilenceMs * 16)
         val segments = ArrayList<ReplaySegment>()
+        pipeline.joinPieces = false // count the raw pieces; replayLive() measures the joined sentences
         pipeline.start()
         try {
             var pos = 0
@@ -180,13 +186,20 @@ class ReplayHarness(
     /**
      * Replays one recording against a translator that is busy for a while after each clip, as on the phone:
      * [modelMs] until the whisper starts, then the whisper plays for [playbackFactor] x the clip length.
+     * The next clip goes out [overlapMs] before the whisper ends (WHISPER_OVERLAP_MS in the service).
      */
-    fun replayLive(samples16k: FloatArray, modelMs: Int = 900, playbackFactor: Double = 0.8): List<SentClip> {
+    fun replayLive(
+        samples16k: FloatArray,
+        modelMs: Int = 900,
+        playbackFactor: Double = 0.8,
+        overlapMs: Int = 1500
+    ): List<SentClip> {
         val sent = ArrayList<SentClip>()
-        val readyAt = ArrayDeque<Int>()
         var freeAtMs = 0
+        var whisperEndMs = 0
         var pos = 0
-        var depth = 0
+        val originMs = audioClockMs
+        pipeline.joinPieces = true
         pipeline.start()
         try {
             val tailEnd = samples16k.size + 90 * 16000
@@ -197,24 +210,23 @@ class ReplayHarness(
                 audioClockMs += FRAME_MS
                 pipeline.feedFrame512(frame)
                 val nowMs = pos / 16
-                val size = pipeline.queueSize()
-                if (size > depth) readyAt.addLast(nowMs)
-                depth = size
-                if (size > 0) idleSince = pos
+                if (pipeline.queueSize() > 0) idleSince = pos
                 if (nowMs < freeAtMs) continue
                 val u = pipeline.pollNextUtterance(0) ?: continue
-                depth = pipeline.queueSize()
                 val pcm = java.nio.ByteBuffer.wrap(u.pcm16kBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
                 sent.add(
                     SentClip(
                         seqId = u.seqId,
-                        readyAtMs = readyAt.removeFirstOrNull() ?: nowMs,
+                        speakerId = u.speakerId,
+                        startMs = (u.speechStartMs - originMs).toInt(),
+                        endMs = (u.speechEndMs - originMs).toInt(),
                         sentAtMs = nowMs,
                         durationMs = u.durationMs,
                         samples = FloatArray(pcm.remaining()) { pcm.get(it) / 32768f }
                     )
                 )
-                freeAtMs = nowMs + modelMs + (u.durationMs * playbackFactor).toInt()
+                whisperEndMs = maxOf(whisperEndMs, nowMs + modelMs) + (u.durationMs * playbackFactor).toInt()
+                freeAtMs = maxOf(nowMs + modelMs, whisperEndMs - overlapMs)
             }
         } finally {
             pipeline.stop()

@@ -111,6 +111,17 @@ object PromptEngine {
               * NEVER say "Sure", "Of course", "Here is the translation", "As an AI", or "How can I help".
         """.trimIndent()
 
+        // Clips are cut at pauses, so the model must know what to do with half sentences and lost words.
+        val fragmentRules = """
+            - UNFINISHED AND CONTINUED SPEECH: The clips are pieces of ONE ongoing conversation, in the order in which people spoke. A clip can start or stop in the middle of a sentence.
+              * Use the earlier clips to understand it (who "o" is, what "bu" means, which verb is still open).
+              * If a clip continues the sentence of the clip before it, whisper ONLY the new part, so that it reads on naturally. Never repeat what you already translated.
+              * If the sentence has no ending yet, translate just the part you heard and stop there. NEVER invent the ending.
+            - UNCLEAR WORDS: If a word or two are lost in noise, fill them in from the rest of the sentence and the earlier clips when one meaning is clearly the most likely.
+              * NEVER guess a name, a number, a time, a price, a place, or whether the sentence is negative. Say "unclear" for that word only (for example: "The meeting is at, unclear, tomorrow.").
+              * If you understand less than half of the clip, respond with ONLY the single word: SKIP. A missing whisper is better than a wrong one.
+        """.trimIndent()
+
         val dialectAndMusicRules = """
             - LONG TURKISH SPEECHES (SOV WORD ORDER): Listen to the ENTIRE clip before translating — Turkish verbs, negations (-me/-ma), and question particles (mi/mı) appear at the very END. Translate every clause completely into one smooth, natural English thought without dropping the beginning or end.
             - REGIONAL TURKISH ACCENTS, DIALECTS & FAST STREET SPEECH (ŞİVE): Speakers may have strong regional accents (Black Sea/Karadeniz, Eastern/Southeastern Anatolian, Aegean, Central Anatolian, Cypriot, fast slurred colloquial Turkish with dropped/shifted endings like "geliyom", "napıyon", "gardaş", "habu", "gari", "bi dakka", "ne ediyon", "he/hee"). Even when audio is distant, reverberant, or heavily accented, carefully infer the speaker's TRUE intended meaning and translate into clear, natural everyday English.
@@ -125,6 +136,7 @@ object PromptEngine {
                 - STRICT LANGUAGE FILTER: Translate ONLY live human speech spoken in TURKISH into clear, natural, concise ENGLISH.
                 - IF THE AUDIO IS IN ENGLISH (or any non-Turkish language): respond with ONLY the single word: SKIP. NEVER repeat, paraphrase, confirm, or answer English speech.
                 $dialectAndMusicRules
+                $fragmentRules
                 - OUTPUT LANGUAGE: ENGLISH ONLY. Never speak Turkish.
                 - If a Turkish speaker is asking a DIRECT QUESTION to the wearer (using "sen/siz" or asking for an answer/decision), begin with "Question for you: " followed immediately by the direct English translation of their question (NEVER answer it!).
                 - Otherwise, whisper ONLY the direct English translation of the Turkish speech.
@@ -136,6 +148,7 @@ object PromptEngine {
                 - $ownVoiceNote
                 $antiAssistantLock
                 $dialectAndMusicRules
+                $fragmentRules
                 - Whenever you hear live TURKISH → immediately whisper ONLY the natural ENGLISH translation (zero filler, NEVER answer the question).
                 - Whenever you hear live ENGLISH → immediately whisper ONLY a concise TURKISH translation (zero filler, NEVER answer the question).
                 - If someone asks a direct question to the listener, start with "Question for you: " (if Turkish input) or "Sana soru: " (if English input) followed ONLY by the translation of the question.
@@ -156,6 +169,7 @@ object PromptEngine {
                 $antiAssistantLock
                 - Filter: $sensRule
                 $dialectAndMusicRules
+                $fragmentRules
                 - If another person speaks TURKISH to the wearer → whisper ONLY the direct, natural ENGLISH translation (English only, zero filler, NEVER answer the question yourself).
                 - If it's a direct question in Turkish → start with "Question for you: " followed ONLY by the English translation of their question.
                 - If two other people are talking to each other, or it's TV/music/background noise → respond ONLY: SKIP.

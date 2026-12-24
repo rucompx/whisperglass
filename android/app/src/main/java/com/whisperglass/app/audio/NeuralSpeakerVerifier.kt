@@ -177,7 +177,8 @@ class NeuralSpeakerVerifier(modelFile: File, private val profileFile: File) {
     fun verifyCleanSpeech(
         vadSpeechFloat: FloatArray,
         baseThreshold: Float,
-        stickyTurnBoost: Boolean = false
+        stickyTurnBoost: Boolean = false,
+        embedding: FloatArray? = null
     ): NeuralVoiceScore {
         val currentTemplates = templates
         val currentCentroid = centroid
@@ -185,7 +186,8 @@ class NeuralSpeakerVerifier(modelFile: File, private val profileFile: File) {
             return NeuralVoiceScore(false, 0f, 0, (baseThreshold * 100f).toInt())
         }
 
-        var bestSim = scoreAgainstTemplates(vadSpeechFloat, currentTemplates, currentCentroid)
+        // The caller may pass the embedding it already has (the speaker tracker uses the same one).
+        var bestSim = scoreAgainstTemplates(vadSpeechFloat, currentTemplates, currentCentroid, embedding)
 
         // Compute length-adaptive & sticky effective threshold
         val durationSec = vadSpeechFloat.size.toFloat() / SAMPLE_RATE
@@ -221,9 +223,10 @@ class NeuralSpeakerVerifier(modelFile: File, private val profileFile: File) {
     private fun scoreAgainstTemplates(
         audio: FloatArray,
         currentTemplates: List<FloatArray>,
-        currentCentroid: FloatArray?
+        currentCentroid: FloatArray?,
+        embedding: FloatArray? = null
     ): Float {
-        val emb = computeEmbedding(audio) ?: return 0f
+        val emb = embedding ?: computeEmbedding(audio) ?: return 0f
         var best = 0f
         for (tpl in currentTemplates) {
             val s = dot(emb, tpl)

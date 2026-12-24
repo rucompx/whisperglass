@@ -9,7 +9,9 @@ data class TranscriptEntry(
     val isWhisper: Boolean,
     val label: String,
     val text: String,
-    val timestamp: String
+    val timestamp: String,
+    /** Which translated clip this line belongs to. 0 = not part of a live turn. */
+    val turnId: Long = 0L
 )
 
 data class WhisperUiState(
@@ -52,17 +54,50 @@ object WhisperStateBus {
         }
     }
 
-    fun updateLastEntryOrAdd(isWhisper: Boolean, label: String, delta: String, timestamp: String) {
+    /**
+     * Adds transcript text to its own turn. The Turkish text and the English whisper arrive in small pieces
+     * that alternate, so each turn has exactly one "heard" line followed by one "whisper" line.
+     */
+    fun appendTurnText(turnId: Long, isWhisper: Boolean, label: String, delta: String, timestamp: String) {
         _state.update { cur ->
-            val list = cur.entries.toMutableList()
-            val last = list.lastOrNull()
-            if (last != null && last.isWhisper == isWhisper && last.label == label) {
-                list[list.lastIndex] = last.copy(text = last.text + delta)
+            val list = withTurnText(cur.entries, turnId, isWhisper, label, delta, timestamp).takeLast(40)
+            val latestText = if (isWhisper) {
+                list.lastOrNull { it.turnId == turnId && it.isWhisper }?.text?.trim() ?: cur.latestWhisper
             } else {
-                list.add(TranscriptEntry(isWhisper = isWhisper, label = label, text = delta, timestamp = timestamp))
+                cur.latestWhisper
             }
-            val latestText = if (isWhisper) list.last().text.trim() else cur.latestWhisper
-            cur.copy(entries = list.takeLast(40), latestWhisper = latestText)
+            cur.copy(entries = list, latestWhisper = latestText)
+        }
+    }
+
+    internal fun withTurnText(
+        entries: List<TranscriptEntry>,
+        turnId: Long,
+        isWhisper: Boolean,
+        label: String,
+        delta: String,
+        timestamp: String
+    ): List<TranscriptEntry> {
+        val list = entries.toMutableList()
+        val same = list.indexOfLast { it.turnId == turnId && it.isWhisper == isWhisper }
+        if (same >= 0) {
+            list[same] = list[same].copy(text = list[same].text + delta)
+            return list
+        }
+        val entry = TranscriptEntry(
+            isWhisper = isWhisper, label = label, text = delta, timestamp = timestamp, turnId = turnId
+        )
+        // The first Turkish words can arrive after the first English ones. They still go above them.
+        // A late transcript of an older turn goes to its place, not to the end.
+        val at = list.indexOfFirst { (it.turnId == turnId && it.isWhisper) || it.turnId > turnId }
+        if (at >= 0) list.add(at, entry) else list.add(entry)
+        return list
+    }
+
+    /** Removes the whisper line of a turn that was muted (SKIP, English speech...). */
+    fun removeTurnWhisper(turnId: Long) {
+        _state.update { cur ->
+            cur.copy(entries = cur.entries.filterNot { it.turnId == turnId && it.isWhisper })
         }
     }
 

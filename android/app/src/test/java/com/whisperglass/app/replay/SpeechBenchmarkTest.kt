@@ -1,5 +1,6 @@
 package com.whisperglass.app.replay
 
+import com.whisperglass.app.audio.Endpointing
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assume.assumeTrue
@@ -26,7 +27,7 @@ class SpeechBenchmarkTest {
         val out = File("build/reports/bench").apply { deleteRecursively(); mkdirs() }
 
         val items = JSONArray()
-        ReplayHarness(workDir = tmp.newFolder("speech")).use { harness ->
+        ReplayHarness(workDir = tmp.newFolder("speech"), endpointing = variant()).use { harness ->
             bench.getJSONArray("items").forEachObject { item ->
                 val file = item.getString("file")
                 val refs = item.getJSONArray("refs")
@@ -35,7 +36,10 @@ class SpeechBenchmarkTest {
                 clips.forEachIndexed { i, c ->
                     val wav = file.removeSuffix(".wav") + "_$i.wav"
                     WavIo.writeMono16(File(out, wav), c.samples, 16000)
-                    clipJson.put(JSONObject().put("wav", wav).put("durationMs", c.durationMs).put("sentAtMs", c.sentAtMs))
+                    clipJson.put(
+                        JSONObject().put("wav", wav).put("durationMs", c.durationMs).put("sentAtMs", c.sentAtMs)
+                            .put("speaker", c.speakerId)
+                    )
                 }
                 val waits = JSONArray()
                 for (r in 0 until refs.length()) {
@@ -53,8 +57,63 @@ class SpeechBenchmarkTest {
         }
 
         val result = JSONObject().put("version", System.getenv("WG_BENCH_LABEL") ?: "local")
-            .put("items", items).put("voices", voices(bench.getJSONArray("voices"), dir!!))
+            .put("speakers", speakers(bench.getJSONArray("voices"), dir!!)).put("items", items).put("voices", voices(bench.getJSONArray("voices"), dir))
         File(out, "results.json").writeText(result.toString(), Charsets.UTF_8)
+    }
+
+    /** WG_BENCH_VARIANT compares sentence-end settings, for example "holdMs=600,softPauseFrames=11". */
+    private fun variant(): Endpointing {
+        val v = (System.getenv("WG_BENCH_VARIANT") ?: "").split(",").filter { "=" in it }
+            .associate { it.substringBefore("=").trim() to it.substringAfter("=").trim().toInt() }
+        val d = Endpointing()
+        return Endpointing(
+            endSilenceFrames = v["endSilenceFrames"] ?: d.endSilenceFrames,
+            holdMs = v["holdMs"] ?: d.holdMs,
+            softFrames = v["softFrames"] ?: d.softFrames,
+            softPauseFrames = v["softPauseFrames"] ?: d.softPauseFrames,
+            lateFrames = v["lateFrames"] ?: d.lateFrames,
+            latePauseFrames = v["latePauseFrames"] ?: d.latePauseFrames,
+            hardMaxFrames = v["hardMaxFrames"] ?: d.hardMaxFrames
+        )
+    }
+
+    /**
+     * Three people talk in turns (A B C A B C...), 700 ms apart, no enrolled wearer. Counts clips that got
+     * the number of another person, clips without a number, and clips that hold two people at once.
+     */
+    private fun speakers(voices: JSONArray, dir: File): JSONObject {
+        var clips = 0; var wrong = 0; var unknown = 0; var mixed = 0; var groups = 0; var numbers = 0
+        for (g in 0 until voices.length() / 3) {
+            val people = (0 until 3).map { voices.getJSONObject(g * 3 + it).getJSONArray("own") }
+            val audio = ArrayList<FloatArray>()
+            val spans = ArrayList<Triple<Int, Int, Int>>() // person, start ms, end ms
+            var at = 0
+            for (k in 0 until 4) for (p in 0 until 3) {
+                val x = WavIo.read16kMono(File(dir, people[p].getString(k)))
+                spans.add(Triple(p, at / 16, (at + x.size) / 16))
+                audio.add(x)
+                audio.add(FloatArray(3200))
+                at += x.size + 3200
+            }
+            val all = FloatArray(at)
+            var o = 0
+            for (a in audio) { System.arraycopy(a, 0, all, o, a.size); o += a.size }
+            val sent = ReplayHarness(workDir = tmp.newFolder("spk$g")).use { it.replayLive(all) }
+            groups++
+            // The first clip with a number decides which person the number stands for.
+            val owner = HashMap<Int, Int>()
+            for (c in sent) {
+                val inside = spans.filter { (_, s, e) -> minOf(e, c.endMs) - maxOf(s, c.startMs) > 400 }.map { it.first }.distinct()
+                clips++
+                if (inside.size > 1) mixed++
+                if (c.speakerId == 0) { unknown++; continue }
+                val person = inside.singleOrNull() ?: continue
+                if (owner.getOrPut(c.speakerId) { person } != person) wrong++
+            }
+            numbers += owner.size
+        }
+        return JSONObject().put("clips", clips).put("wrong", wrong).put("unknown", unknown).put("mixed", mixed)
+            .put("groups", groups).put("numbers", numbers)
     }
 
     private class Tally {
