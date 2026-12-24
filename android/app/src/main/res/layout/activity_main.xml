@@ -698,7 +698,7 @@
                     android:max="40"
                     android:progress="10" />
 
-                <!-- Own-Voice Neural Threshold Slider (25% .. 60%, default 35%) -->
+                <!-- Own-Voice Neural Threshold Slider (25% .. 60%, default 40%) -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -710,7 +710,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="Neural Own-Voice Threshold (CAM++ · Ideal 35%)"
+                        android:text="Neural Own-Voice Threshold (CAM++ · Ideal 40%)"
                         android:textColor="@color/wg_text_secondary"
                         android:textSize="12sp" />
 
@@ -719,7 +719,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:fontFamily="monospace"
-                        android:text="35%"
+                        android:text="40%"
                         android:textColor="@color/wg_text_primary"
                         android:textSize="12sp" />
                 </LinearLayout>
@@ -729,7 +729,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:max="35"
-                    android:progress="10" />
+                    android:progress="15" />
 
                 <!-- Clean Switches -->
                 <com.google.android.material.switchmaterial.SwitchMaterial

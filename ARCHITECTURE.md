@@ -20,7 +20,7 @@
         │
         ├──► [WeSpeaker CAM++ INT8 (campplus_int8.onnx, 8.0 MB)]
         │       • Exact Kaldi 80-bin Log-Mel Fbank (Hamming, 32768 scale, 0.97 pre-emph, CMN)
-        │       • Wearer voice rejected on-device (default threshold 0.35, up to 12 online-learned vectors)
+        │       • Wearer voice rejected on-device (default threshold 0.40, up to 12 online-learned vectors)
         │       • 3.5s sticky turn window + 1-tap live "That Was Me — Mute & Learn Voice"
         │
         ▼

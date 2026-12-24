@@ -224,7 +224,7 @@ class MainActivity : AppCompatActivity() {
         binding.sbNoiseGate.progress = gateProgress
         binding.tvNoiseGateVal.text = "${config.noiseGateDb} dB"
 
-        // Neural CAM++ threshold range: 25% .. 60% (default 35%)
+        // Neural CAM++ threshold range: 25% .. 60% (default 40%)
         val thresholdPct = (config.voiceMatchThreshold * 100).toInt().coerceIn(25, 60)
         binding.sbVoiceThreshold.progress = thresholdPct - 25
         binding.tvVoiceThresholdVal.text = "$thresholdPct%"
@@ -705,7 +705,7 @@ class MainActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(sb: SeekBar?) {}
         })
 
-        // Neural CAM++ threshold slider: 25% .. 60% (progress 0..35, default 35%)
+        // Neural CAM++ threshold slider: 25% .. 60% (progress 0..35, default 40%)
         binding.sbVoiceThreshold.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                 val pct = 25 + progress

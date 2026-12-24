@@ -108,7 +108,7 @@ class SpeechSegmentPipeline(
     }
 
     @Volatile var voiceIdEnabled: Boolean = true
-    @Volatile var voiceMatchThreshold: Float = 0.35f
+    @Volatile var voiceMatchThreshold: Float = 0.40f
     @Volatile var minSpeechDb: Int = -54
     @Volatile var musicFilterEnabled: Boolean = true
 
