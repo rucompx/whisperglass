@@ -4,7 +4,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Base64
+import com.whisperglass.app.config.DEFAULT_MODEL
 import com.whisperglass.app.config.WhisperConfig
+import com.whisperglass.app.config.WhisperMode
 import com.whisperglass.app.prompt.PromptEngine
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -42,12 +44,30 @@ class GeminiLiveClient(
     /** The server waits for more speech and will not answer the last clip. */
     private val onWaitingForInput: () -> Unit,
     private val onConnectionLost: () -> Unit,
+    /** Connected. Streaming = the model translates while people speak, so it wants audio all the time. */
+    private val onReady: (streaming: Boolean) -> Unit,
     private val onLatencyMs: (ms: Int) -> Unit,
     private val onLog: (msg: String) -> Unit
 ) {
     companion object {
         private const val SETUP_TIMEOUT_MS = 8500L
         private const val KEEPALIVE_INTERVAL_MS = 55_000L
+        private const val ROLLOVER_WAIT_MS = 30_000L // GoAway comes ~50 s before the server closes
+        private const val MAX_UNSENT_BYTES = 200_000L // ~4.5 s of audio stuck in a slow network
+        private const val NO_ANSWER_SPEECH_MS = 15_000
+        private const val NO_ANSWER_RETRY_MS = 60_000L
+
+        /**
+         * Continuous speech translation, best first. gemini-4-live-translate starts sooner, but in Turkish it
+         * often loses the first word after a pause (reported on the Google AI forum in December 2026 and
+         * confirmed by Google: 19 of 78 sentences, against 0 of 26 with 3.5).
+         */
+        private val TRANSLATE_MODELS = listOf(
+            "gemini-3.5-live-translate-preview",
+            "gemini-4-live-translate"
+        )
+
+        private fun isTranslateModel(name: String) = name.contains("translate", ignoreCase = true)
         private val FALLBACK_MODELS = listOf(
             "gemini-live-1",
             "gemini-4-live",
@@ -84,6 +104,9 @@ class GeminiLiveClient(
     @Volatile private var lastSpeechSentAt = 0L
     @Volatile private var lastClientMsgAt = 0L
     @Volatile private var awaitingFirstAudio = false
+    @Volatile private var speechMsWithoutAnswer = 0
+    @Volatile private var lastNoAnswerAt = 0L
+    @Volatile private var rolloverPending = false
     @Volatile private var lastForceReconnectAt = 0L
 
     private val silentKeepalivePayload: String by lazy {
@@ -102,6 +125,8 @@ class GeminiLiveClient(
     private val reconnectRunnable = Runnable {
         if (active.get()) openSocket()
     }
+
+    private val rolloverRunnable = Runnable { rollOver() }
 
     private val setupTimeoutRunnable = Runnable {
         if (!active.get() || isSetupComplete) return@Runnable
@@ -140,6 +165,9 @@ class GeminiLiveClient(
 
     private fun currentModel(): String = modelChain.getOrElse(modelIndex) { "gemini-live-1" }
 
+    /** True when the model in use translates a continuous stream ([sendLiveAudio]) and not single clips. */
+    fun isStreaming(): Boolean = isTranslateModel(currentModel())
+
     /**
      * True when the next clip can be sent while the previous whisper is still playing. Without
      * NO_INTERRUPTION the start of a clip would cut the whisper off.
@@ -155,19 +183,30 @@ class GeminiLiveClient(
             useProactiveCurrent = false
             resumptionHandle = null
         } else if (modelIndex < modelChain.lastIndex) {
-            modelIndex++
-            setupLevel = 0
-            useProactiveCurrent = false
-            resumptionHandle = null
+            nextModel()
         }
+    }
+
+    private fun nextModel() {
+        modelIndex++
+        setupLevel = 0
+        turnExtras = true
+        useProactiveCurrent = false
+        resumptionHandle = null
     }
 
     fun isReady(): Boolean = active.get() && isSetupComplete && ws != null
 
     fun connect(cfg: WhisperConfig, enrolledVoiceActive: Boolean) {
         config = cfg
-        val primary = cfg.model.ifBlank { "gemini-live-1" }
-        modelChain = (listOf(primary) + FALLBACK_MODELS).distinct()
+        // The translation models know one direction and no rules, so the other modes need a conversation model.
+        val canStream = cfg.mode == WhisperMode.TR_TO_EN
+        val primary = cfg.model.ifBlank { DEFAULT_MODEL }.takeIf { canStream || !isTranslateModel(it) }
+        modelChain = when {
+            primary == null -> FALLBACK_MODELS
+            isTranslateModel(primary) -> (listOf(primary) + TRANSLATE_MODELS + FALLBACK_MODELS).distinct()
+            else -> (listOf(primary) + FALLBACK_MODELS).distinct()
+        }
         modelIndex = 0
         hasEnrolledVoice = enrolledVoiceActive
         useProactiveCurrent = cfg.proactiveAudio
@@ -202,6 +241,8 @@ class GeminiLiveClient(
         mainHandler.removeCallbacks(reconnectRunnable)
         mainHandler.removeCallbacks(setupTimeoutRunnable)
         mainHandler.removeCallbacks(inactivityKeepaliveRunnable)
+        mainHandler.removeCallbacks(rolloverRunnable)
+        rolloverPending = false
         isSetupComplete = false
 
         // Increment connectionId BEFORE closing previous socket & BEFORE calling newWebSocket()!
@@ -284,9 +325,7 @@ class GeminiLiveClient(
                     val hadMoreFallback = (setupLevel < 2) || (modelIndex < modelChain.lastIndex)
                     if (hadMoreFallback) {
                         if (code == 1008 && modelIndex < modelChain.lastIndex) {
-                            modelIndex++
-                            setupLevel = 0
-                            resumptionHandle = null
+                            nextModel()
                         } else {
                             advanceFallback()
                         }
@@ -349,7 +388,10 @@ class GeminiLiveClient(
 
     private fun sendSetup(webSocket: WebSocket, cfg: WhisperConfig, modelName: String) {
         val modelPath = if (modelName.startsWith("models/")) modelName else "models/$modelName"
-        val isTranslateOnly = modelName.contains("translate", ignoreCase = true)
+        if (isTranslateModel(modelName)) {
+            webSocket.send(JSONObject().put("setup", translateSetup(modelPath, cfg)).toString())
+            return
+        }
 
         val generationConfig = JSONObject()
             .put("responseModalities", JSONArray().put("AUDIO"))
@@ -395,18 +437,56 @@ class GeminiLiveClient(
             setup.put("realtimeInputConfig", realtimeInput)
         }
 
-        if (!isTranslateOnly) {
-            val instruction = PromptEngine.buildSystemInstruction(cfg, hasEnrolledVoice = hasEnrolledVoice)
-            setup.put(
-                "systemInstruction",
-                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", instruction)))
-            )
-            if (setupLevel == 0 && useProactiveCurrent) {
-                setup.put("proactivity", JSONObject().put("proactiveAudio", true))
-            }
+        val instruction = PromptEngine.buildSystemInstruction(cfg, hasEnrolledVoice = hasEnrolledVoice)
+        setup.put("systemInstruction", textContent(instruction))
+        if (setupLevel == 0 && useProactiveCurrent) {
+            setup.put("proactivity", JSONObject().put("proactiveAudio", true))
         }
 
         webSocket.send(JSONObject().put("setup", setup).toString())
+    }
+
+    private fun textContent(text: String) =
+        JSONObject().put("parts", JSONArray().put(JSONObject().put("text", text)))
+
+    /**
+     * Setup for continuous translation into English. No temperature here: low values make this model send
+     * silent audio. No session resumption or context window either, the server does that itself.
+     */
+    private fun translateSetup(modelPath: String, cfg: WhisperConfig): JSONObject {
+        val generationConfig = JSONObject()
+            .put("responseModalities", JSONArray().put("AUDIO"))
+            .put(
+                "translationConfig",
+                // English speech stays silent: the wearer understands it.
+                JSONObject().put("targetLanguageCode", "en").put("echoTargetLanguage", false)
+            )
+        if (setupLevel < 2) {
+            generationConfig.put(
+                "speechConfig",
+                JSONObject().put(
+                    "voiceConfig",
+                    JSONObject().put(
+                        "prebuiltVoiceConfig",
+                        JSONObject().put("voiceName", cfg.voiceName.ifBlank { "Kore" })
+                    )
+                )
+            )
+        }
+        val hints = setupLevel == 0 && turnExtras
+        val setup = JSONObject()
+            .put("model", modelPath)
+            .put("generationConfig", generationConfig)
+            .put(
+                "inputAudioTranscription",
+                if (hints) JSONObject().put("languageCodes", JSONArray().put("tr-TR")) else JSONObject()
+            )
+            .put("outputAudioTranscription", JSONObject())
+        if (hints) setup.put("realtimeInputConfig", JSONObject().put("activityHandling", "NO_INTERRUPTION"))
+        if (setupLevel == 0) {
+            setup.put("systemInstruction", textContent(PromptEngine.buildLiveTranslateInstruction(cfg)))
+        }
+        return setup
     }
 
     private fun handleMessage(raw: String) {
@@ -426,7 +506,14 @@ class GeminiLiveClient(
             mainHandler.removeCallbacks(inactivityKeepaliveRunnable)
             mainHandler.postDelayed(inactivityKeepaliveRunnable, KEEPALIVE_INTERVAL_MS)
 
-            val modeLabel = if (setupLevel == 0) "manual" else "auto-L$setupLevel"
+            speechMsWithoutAnswer = 0
+            onReady(isStreaming())
+
+            val modeLabel = when {
+                isStreaming() -> "live stream L$setupLevel"
+                setupLevel == 0 -> "manual"
+                else -> "auto-L$setupLevel"
+            }
             onState("connected", "Live · ${currentModel()}")
             onLog("Connected ✓ (${currentModel()} · $modeLabel)")
             return
@@ -438,17 +525,20 @@ class GeminiLiveClient(
         }
 
         if (msg.has("goAway")) {
-            onLog("Server session rollover (GoAway) — resuming seamlessly...")
-            connectionIdGen.incrementAndGet()
-            val current = ws
-            ws = null
-            try { current?.close(1000, "goAway-resumption") } catch (_: Throwable) {}
-            onConnectionLost()
-            scheduleReconnect(200L, "Renewing session...")
+            if (isStreaming()) {
+                // There is still time: change the connection in the next pause, not in the middle of a sentence.
+                if (!rolloverPending) {
+                    rolloverPending = true
+                    mainHandler.postDelayed(rolloverRunnable, ROLLOVER_WAIT_MS)
+                }
+            } else {
+                rollOver()
+            }
             return
         }
 
         val sc = msg.optJSONObject("serverContent") ?: return
+        speechMsWithoutAnswer = 0
 
         if (sc.optBoolean("interrupted", false)) {
             awaitingFirstAudio = false
@@ -487,6 +577,52 @@ class GeminiLiveClient(
         if (generationDone) onGenerationComplete()
         if (turnDone) onTurnComplete()
         if (!generationDone && !turnDone && sc.optBoolean("waitingForInput", false)) onWaitingForInput()
+    }
+
+    private fun rollOver() {
+        if (!active.get()) return
+        onLog("Server session rollover (GoAway) — resuming seamlessly...")
+        mainHandler.removeCallbacks(rolloverRunnable)
+        rolloverPending = false
+        connectionIdGen.incrementAndGet()
+        isSetupComplete = false
+        val current = ws
+        ws = null
+        try { current?.close(1000, "goAway-resumption") } catch (_: Throwable) {}
+        onConnectionLost()
+        scheduleReconnect(200L, "Renewing session...")
+    }
+
+    /** Nobody speaks now. A waiting change of connection happens here, where it costs no words. */
+    fun onStreamIdle() {
+        if (rolloverPending) mainHandler.post(rolloverRunnable)
+    }
+
+    /** One 100 ms chunk for a streaming model. False = not possible now, keep it and try again. */
+    fun sendLiveAudio(pcm16k: ByteArray, hasSpeech: Boolean): Boolean {
+        val socket = ws ?: return false
+        if (!isSetupComplete || !isStreaming() || socket.queueSize() > MAX_UNSENT_BYTES) return false
+        val payload = JSONObject().put(
+            "realtimeInput",
+            JSONObject().put(
+                "audio",
+                JSONObject()
+                    .put("mimeType", "audio/pcm;rate=16000")
+                    .put("data", Base64.encodeToString(pcm16k, Base64.NO_WRAP))
+            )
+        )
+        if (!socket.send(payload.toString())) return false
+        val now = SystemClock.elapsedRealtime()
+        lastClientMsgAt = now
+        if (hasSpeech) {
+            speechMsWithoutAnswer += 100
+            if (speechMsWithoutAnswer >= NO_ANSWER_SPEECH_MS && now - lastNoAnswerAt > NO_ANSWER_RETRY_MS) {
+                lastNoAnswerAt = now
+                speechMsWithoutAnswer = 0
+                forceReconnect("No answer to ${NO_ANSWER_SPEECH_MS / 1000}s of speech")
+            }
+        }
+        return true
     }
 
     fun sendUtteranceSegment(pcm16kBytes: ByteArray): Boolean {
@@ -551,7 +687,7 @@ class GeminiLiveClient(
     }
 
     fun sendVideoFrameJpeg(base64Jpeg: String) {
-        if (!isSetupComplete) return
+        if (!isSetupComplete || isStreaming()) return // the translation models take audio only
         val payload = JSONObject().put(
             "realtimeInput",
             JSONObject().put(
@@ -574,6 +710,7 @@ class GeminiLiveClient(
         mainHandler.removeCallbacks(reconnectRunnable)
         mainHandler.removeCallbacks(setupTimeoutRunnable)
         mainHandler.removeCallbacks(inactivityKeepaliveRunnable)
+        mainHandler.removeCallbacks(rolloverRunnable)
         val current = ws
         ws = null
         try { current?.close(1000, "user-stop") } catch (_: Throwable) {}

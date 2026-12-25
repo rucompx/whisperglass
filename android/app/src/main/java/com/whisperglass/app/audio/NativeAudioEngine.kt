@@ -9,6 +9,7 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.media.PlaybackParams
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
 import android.os.Build
@@ -66,6 +67,8 @@ class NativeAudioEngine(
     private val playbackQueue = LinkedBlockingQueue<PlaybackChunk>(2000)
     @Volatile private var playingTurnId = 0L
     private val playbackLock = Any()
+    private val silenceTrimmer = SilenceTrimmer(PLAYBACK_RATE)
+    private var playbackSpeed = 1f // playback thread only
 
     // Estimated SystemClock.elapsedRealtime() at which all audio enqueued so far has been played.
     private val playbackEndsAtMs = AtomicLong(0L)
@@ -172,6 +175,7 @@ class NativeAudioEngine(
                         onPlaybackActive(true)
                     }
                 }
+                followBacklog(pcm.size)
                 val scaled = applySoftGain(pcm, whisperVolume)
                 try {
                     audioTrack?.write(scaled, 0, scaled.size, AudioTrack.WRITE_BLOCKING)
@@ -216,26 +220,43 @@ class NativeAudioEngine(
     fun playbackRemainingMs(): Long =
         max(0L, playbackEndsAtMs.get() + PLAYBACK_TAIL_MARGIN_MS - SystemClock.elapsedRealtime())
 
+    /** Plays a little faster while more whisper audio is waiting, so that the delay does not grow. */
+    private fun followBacklog(pcmByteCount: Int) {
+        val wanted = catchUpSpeed(playbackEndsAtMs.get() - SystemClock.elapsedRealtime())
+        if (wanted != playbackSpeed) {
+            try {
+                audioTrack?.playbackParams = PlaybackParams().setSpeed(wanted).setPitch(1f)
+                playbackSpeed = wanted
+            } catch (_: Throwable) {
+                // Some devices do not support it. The whisper then plays at normal speed.
+            }
+        }
+        val savedMs = (pcmByteCount * 1000L / (PLAYBACK_RATE * 2) * (1f - 1f / playbackSpeed)).toLong()
+        if (savedMs > 0L) playbackEndsAtMs.updateAndGet { max(0L, it - savedMs) }
+    }
+
     private fun notePlaybackScheduled(pcmByteCount: Int) {
         val durationMs = pcmByteCount * 1000L / (PLAYBACK_RATE * 2)
         val now = SystemClock.elapsedRealtime()
         playbackEndsAtMs.updateAndGet { prev -> max(prev, now) + durationMs }
     }
 
-    fun enqueuePcm24kBase64(base64: String, turnId: Long) {
-        if (!running.get() || wearerSpeakingManual) return
+    /** Returns true when there was something to hear in it. */
+    fun enqueuePcm24kBase64(base64: String, turnId: Long): Boolean {
+        if (!running.get() || wearerSpeakingManual) return false
         val bytes = try {
-            Base64.decode(base64, Base64.DEFAULT)
+            silenceTrimmer.filter(Base64.decode(base64, Base64.DEFAULT))
         } catch (_: Throwable) {
-            return
+            return false
         }
-        if (bytes.isEmpty()) return
+        if (bytes.isEmpty()) return false
         notePlaybackScheduled(bytes.size)
         val chunk = PlaybackChunk(turnId, bytes)
         if (!playbackQueue.offer(chunk)) {
             playbackQueue.poll()
             playbackQueue.offer(chunk)
         }
+        return true
     }
 
     /** Plays a subtle 130 ms dual-tone chime into the earpiece when a question is directed at the wearer */

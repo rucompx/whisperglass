@@ -49,6 +49,25 @@ def pink(n):
     return y / np.sqrt(np.mean(y ** 2))
 
 
+def faster(x, speed):
+    """Same voice and pitch, spoken faster (WSOLA)."""
+    size, hop, seek = 640, 320, 160
+    win = np.hanning(size + 1)[:size]
+    x = np.concatenate([x, np.zeros(size * 2)])
+    out = np.zeros(int(len(x) / speed) + size * 2)
+    follow, k = 0, 0
+    while True:
+        at = int(k * hop * speed)
+        if at + size + seek + hop >= len(x):
+            break
+        lo = max(0, at - seek)
+        want = x[follow:follow + size]
+        best = lo + int(np.argmax([np.dot(want, x[p:p + size]) for p in range(lo, at + seek, 4)])) * 4 if k else at
+        out[k * hop:k * hop + size] += win * x[best:best + size]
+        follow, k = best + hop, k + 1
+    return out[:k * hop]
+
+
 def quiet_point(x, lo, hi):
     """The quietest 80 ms between two relative positions: a natural place to hesitate."""
     w = 1280
@@ -132,6 +151,11 @@ for d in range(len(chosen) // 3):
         refs.append(ref(r, n))
         n += 700 * SR // 1000
     add(f"dialog_{d:02d}.wav", "dialog", room(np.concatenate(parts)), refs)
+
+# Fast street speech: the same sentences at 1.5 x speed.
+for i, r in enumerate(chosen):
+    x = faster(audio[r[1]], 1.5)
+    add(f"fast_{i:02d}.wav", "fast", room(level(x, -26)), [ref(r, 500 * SR // 1000 + len(x))])
 
 # ---- Voices ------------------------------------------------------------------------------------
 clips = {}

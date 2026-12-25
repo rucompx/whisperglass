@@ -1,4 +1,4 @@
-# WhisperGlass v2.6.0
+# WhisperGlass v2.7.0
 
 **Live Smart-Glasses / Bluetooth Earpiece Simultaneous Translator (Native Android Kotlin + On-Device ONNX Neural Stack + Gemini Live API)**
 
@@ -9,19 +9,19 @@ Built for an English-speaking wearer in Türkiye: whispers natural, concise Engl
 ## Direct APK Download (No GitHub Login Required)
 
 - **Latest APK (Recommended):** [WhisperGlass-latest.apk](https://raw.githubusercontent.com/rucompx/whisperglass/main/releases/WhisperGlass-latest.apk)
-  - **v2.6.0 is signed with a test key.** Uninstall the old WhisperGlass first (v2.5.0 too), or Android refuses the installation. This deletes the API key, the settings and the voice profile on the phone.
+  - **v2.7.0 is signed with a test key.** Uninstall the old WhisperGlass first (v2.6.0 too), or Android refuses the installation. This deletes the API key, the settings and the voice profile on the phone.
 - **Previous version (release key):** [WhisperGlass-v2.4.3.apk](https://raw.githubusercontent.com/rucompx/whisperglass/v2.4.3/releases/WhisperGlass-v2.4.3.apk)
 - **All Releases & Changelog:** [GitHub Releases](https://github.com/rucompx/whisperglass/releases)
 
 ---
 
-## What changed in `v2.6.0`
+## What changed in `v2.7.0`
 
-- Translations follow the order in which people spoke. Loud speech no longer jumps ahead of quiet speech.
-- The parts of a sentence are joined when the same person goes on after a short pause.
-- The app tells the people nearby apart (Speaker 1, Speaker 2...), on the phone and in memory only.
-- The next sentence is translated while the last whisper is still playing.
-- Fewer other people are muted as "your voice" (threshold 40% instead of 35%).
+- TR → EN mode translates while people speak. It streams the microphone to `gemini-3.5-live-translate-preview` and no longer waits for the end of a sentence.
+- The model hears the microphone sound with a slow volume correction, not the noise-filtered sound.
+- Waiting whispers play a little faster until they have caught up.
+- Silent audio from the server is not played, so the glasses LED can turn off.
+- The modes `TR ↔ EN` and `Only When Addressed` still translate sentence by sentence, because the translation models know one direction only.
 
 ## Key Capabilities
 
@@ -61,7 +61,7 @@ cd whisperglass/android
 
 ### Repository Structure
 - [`AGENTS.md`](./AGENTS.md) — AI coding agent guide, invariants, and release workflow
-- [`ARCHITECTURE.md`](./ARCHITECTURE.md) — Full `v2.6.0` neural & network architecture
+- [`ARCHITECTURE.md`](./ARCHITECTURE.md) — Full `v2.7.0` neural & network architecture
 - `android/` — Native Kotlin Android Studio / Gradle project + bundled ONNX models
 - `releases/WhisperGlass-latest.apk` — Newest signed APK. Older versions stay available on their git tags (`vX.Y.Z`)
 - `web/` — Early browser-based prototype

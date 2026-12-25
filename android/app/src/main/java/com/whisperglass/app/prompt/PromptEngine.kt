@@ -19,9 +19,10 @@ data class DemoScenario(
 object PromptEngine {
 
     val SUPPORTED_MODELS = listOf(
+        "gemini-3.5-live-translate-preview",
+        "gemini-4-live-translate",
         "gemini-live-1",
         "gemini-4-live",
-        "gemini-4-live-translate",
         "gemini-2.5-flash-native-audio-preview-12-2025"
     )
 
@@ -72,6 +73,24 @@ object PromptEngine {
             whisperLang = "en-US"
         )
     )
+
+    /**
+     * For the live translation models. They accept only register, names and topic. Rules about the output
+     * format or about when to be silent are not supported there and make the translation worse.
+     */
+    fun buildLiveTranslateInstruction(config: WhisperConfig): String {
+        val names = (listOf(config.wearerName) + config.wearerAliases.split(","))
+            .map { it.trim() }.filter { it.isNotEmpty() && it != "Wearer" }
+        return buildString {
+            append("The speakers are people in Turkey in everyday conversation. They talk fast and informally, swallow ")
+            append("syllables, and may have a strong regional accent (Black Sea, Aegean, Central, Eastern or ")
+            append("Southeastern Anatolian, Thracian, Cypriot). Several people can talk one after another. ")
+            append("Translate what they mean into short, natural spoken English. ")
+            append("Keep names, numbers, times, prices and negation exactly as spoken.")
+            if (names.isNotEmpty()) append(" The listener is called ${names.joinToString(" or ")}.")
+            if (config.contextNote.isNotBlank()) append(" Topic and special words: ${config.contextNote.trim()}")
+        }
+    }
 
     fun buildSystemInstruction(config: WhisperConfig, hasEnrolledVoice: Boolean = false): String {
         val aliases = config.wearerAliases

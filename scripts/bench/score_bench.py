@@ -46,7 +46,7 @@ if data["items"]:
     print("| Scenario | Sentences | Words right | Translation (chrF) | Clips per sentence | Out of order | Wait after speech ends (median / p90) |")
     print("|---|---|---|---|---|---|---|")
 detail = []
-for sc in ("clean", "pauses", "far_noise", "dialog"):
+for sc in ("clean", "pauses", "far_noise", "fast", "dialog"):
     refs, hyps, ens, trs, clips, inv, waits = [], [], [], [], 0, 0, []
     for it in (i for i in data["items"] if i["scenario"] == sc):
         texts = [hear(os.path.join(DIR, c["wav"])) for c in it["clips"]]
@@ -63,7 +63,7 @@ for sc in ("clean", "pauses", "far_noise", "dialog"):
     n = sum(len(i["refs"]) for i in data["items"] if i["scenario"] == sc)
     wer = jiwer.wer(refs, hyps)
     chrf = sacrebleu.corpus_chrf(trs, [ens]).score
-    print(f"| {sc} | {n} | {100 * (1 - wer):.1f}% | {chrf:.1f} | {clips / n:.2f} | {inv} | {np.median(waits):.0f} / {np.percentile(waits, 90):.0f} ms |")
+    print(f"| {sc} | {n} | {100 * (1 - wer):.1f}% | {chrf:.1f} | {clips / n:.2f} | {inv} | {f'{np.median(waits):.0f} / {np.percentile(waits, 90):.0f} ms' if waits else 'none: sent while people speak'} |")
 
 s = data.get("speakers")
 if s:
@@ -79,6 +79,10 @@ if v:
     for key, label in (("own", "Own voice that leaked to translation"), ("others", "Other people muted by mistake"), ("reply", "Other person muted when they answer the wearer")):
         t, bad = v[key]["total"], v[key]["wrong"]
         print(f"| {label} | {bad}/{t} ({100 * bad / max(1, t):.1f}%) |")
+    lv = v.get("live")
+    if lv:
+        print(f"| Live stream: own speech replaced by silence | {100 * lv['ownMuted'] / max(1, lv['ownSpeech']):.1f}% |")
+        print(f"| Live stream: speech of others replaced by silence | {100 * lv['otherMuted'] / max(1, lv['otherSpeech']):.1f}% |")
     print(f"\nEnrollment failed for {v['enrollFailed']} voice(s).")
     own, oth = np.array(v["own"]["sims"]), np.array(v["others"]["sims"])
     print(f"\nSimilarity: own median {np.median(own):.0f} (p10 {np.percentile(own, 10):.0f}), others median {np.median(oth):.0f} (p90 {np.percentile(oth, 90):.0f}, max {oth.max():.0f}).")

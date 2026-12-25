@@ -35,6 +35,18 @@ class SpeechBenchmarkTest {
                 if (part.isNotEmpty() && item.getString("scenario") != part) return@forEachObject
                 val file = item.getString("file")
                 val refs = item.getJSONArray("refs")
+                if (live) {
+                    // One endless stream: it starts with the speech, so there is no waiting time to measure.
+                    val wav = file.removeSuffix(".wav") + "_live.wav"
+                    val stream = harness.replayStream(WavIo.read16kMono(File(dir, file)))
+                    WavIo.writeMono16(File(out, wav), stream.samples, 16000)
+                    val clip = JSONObject().put("wav", wav).put("durationMs", stream.samples.size / 16)
+                    items.put(
+                        JSONObject().put("file", file).put("scenario", item.getString("scenario")).put("refs", refs)
+                            .put("clips", JSONArray().put(clip)).put("waitsMs", JSONArray()).put("outOfOrder", 0)
+                    )
+                    return@forEachObject
+                }
                 val clips = harness.replayLive(WavIo.read16kMono(File(dir, file)))
                 val clipJson = JSONArray()
                 clips.forEachIndexed { i, c ->
@@ -72,6 +84,9 @@ class SpeechBenchmarkTest {
     /** WG_BENCH_VARIANT compares sentence-end settings, for example "holdMs=600,softPauseFrames=11". */
     private val settings: Map<String, Int> = (System.getenv("WG_BENCH_VARIANT") ?: "").split(",").filter { "=" in it }
         .associate { it.substringBefore("=").trim() to it.substringAfter("=").trim().toInt() }
+
+    /** WG_BENCH_VARIANT "live=1" measures the continuous stream for the live translation models. */
+    private val live = settings["live"] == 1
 
     private fun variant(): Endpointing {
         val d = Endpointing()
@@ -140,6 +155,8 @@ class SpeechBenchmarkTest {
         val others = Tally()
         val reply = Tally()
         var enrollFailed = 0
+        // Live stream: how much of the speech was replaced by silence?
+        var ownSpeech = 0; var ownMuted = 0; var otherSpeech = 0; var otherMuted = 0
         list.forEachObject { v ->
             ReplayHarness(workDir = tmp.newFolder("v" + v.getString("id"))).use { h ->
                 fun wav(name: String) = WavIo.read16kMono(File(dir, name))
@@ -148,6 +165,10 @@ class SpeechBenchmarkTest {
                     return@forEachObject
                 }
                 val ownFiles = v.getJSONArray("own")
+                for (i in 0 until ownFiles.length()) {
+                    val s = h.replayStream(wav(ownFiles.getString(i)))
+                    ownSpeech += s.speechFrames; ownMuted += s.mutedFrames
+                }
                 for (i in 0 until ownFiles.length()) {
                     for (s in h.replay(wav(ownFiles.getString(i))).segments) {
                         own.total++
@@ -159,6 +180,8 @@ class SpeechBenchmarkTest {
                 val question = wav(ownFiles.getString(0))
                 for (i in 0 until otherFiles.length()) {
                     val clip = wav(otherFiles.getString(i))
+                    val stream = h.replayStream(clip)
+                    otherSpeech += stream.speechFrames; otherMuted += stream.mutedFrames
                     for (s in h.replay(clip).segments) {
                         others.total++
                         if (s.blockedAsWearer) others.wrong++
@@ -177,6 +200,8 @@ class SpeechBenchmarkTest {
         }
         return JSONObject().put("own", own.json()).put("others", others.json()).put("reply", reply.json())
             .put("enrollFailed", enrollFailed)
+            .put("live", JSONObject().put("ownSpeech", ownSpeech).put("ownMuted", ownMuted)
+                .put("otherSpeech", otherSpeech).put("otherMuted", otherMuted))
     }
 
     private fun JSONArray.forEachObject(block: (JSONObject) -> Unit) {

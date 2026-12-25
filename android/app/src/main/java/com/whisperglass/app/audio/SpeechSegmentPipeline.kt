@@ -96,6 +96,11 @@ class SpeechSegmentPipeline(
         private const val FRAME_MS = 32
         private const val NEAR_DB_THRESHOLD = -30 // >= -30 dB = NEAR, < -30 dB = FAR (label + consonant boost)
         private const val EARLY_CHECK_FRAMES = 32 // ~1 s of speech is enough to see that another person talks
+        private const val LIVE_CHECK_FRAMES = 48 // ~1.5 s: the part of the speech that a live check looks at
+        // A live check mutes at once, on little speech, so it must be more certain. A missed sentence of
+        // another person is worse than own English, which the model does not translate anyway.
+        private const val LIVE_THRESHOLD_EXTRA = 0.05f
+        private const val LIVE_SPEECH_PROB = 0.25f
         private const val JOIN_MAX_GAP_MS = 2500 // longer pause = a new sentence, even from the same voice
         private const val JOIN_ENOUGH_MS = 5500 // long enough to translate well: do not wait for more
         private const val JOIN_MAX_MS = 12_000
@@ -111,6 +116,27 @@ class SpeechSegmentPipeline(
     @Volatile var voiceMatchThreshold: Float = 0.40f
     @Volatile var minSpeechDb: Int = -54
     @Volatile var musicFilterEnabled: Boolean = true
+
+    /**
+     * Set = the translator listens all the time (Gemini Live Translate). The audio goes out frame by frame and
+     * the queue stays empty. The pieces are still cut, but only to check who is talking.
+     */
+    @Volatile var live: LiveStreamGate? = null
+        set(value) {
+            if (field === value) return
+            field = value
+            value?.reset()
+            clearQueue()
+        }
+
+    /** The last person heard in live mode, for the label on the screen. */
+    @Volatile var liveSpeakerId: Int = SpeakerTracker.UNKNOWN
+        private set
+    @Volatile var liveIsNear: Boolean = true
+        private set
+
+    internal val isTalking: Boolean get() = inSpeech
+    internal val isWearerTalking: Boolean get() = inSpeech && talkingSpeaker == WEARER
 
     private val running = AtomicBoolean(false)
     private val seqGen = AtomicLong(0L)
@@ -155,6 +181,12 @@ class SpeechSegmentPipeline(
         piecesInCheck.set(0)
         speakers.reset()
         ambientFloorDb = -58f
+        resetSegmentation()
+    }
+
+    /** The microphone stops for a while: the live translator can finish what it has heard. */
+    fun onMicPaused() {
+        live?.onMicPaused()
         resetSegmentation()
     }
 
@@ -325,6 +357,12 @@ class SpeechSegmentPipeline(
 
         onVadMeter(cleanDb, vadProb, inSpeech || isSpeechFrame)
 
+        live?.onFrame(
+            rawFrame,
+            isSpeech = isSpeechFrame || (vadProb >= LIVE_SPEECH_PROB && cleanDb >= minSpeechDb - 4),
+            isWearer = isWearerTalking
+        )
+
         if (!inSpeech) {
             if (isSpeechFrame) {
                 inSpeech = true
@@ -349,7 +387,9 @@ class SpeechSegmentPipeline(
                 silenceRun = 0
                 speechFramesCount++
                 rawSpeechDbSum += rawDb
-                if (speechFramesCount == EARLY_CHECK_FRAMES) checkWhoIsTalking()
+                if (if (live != null) speechFramesCount % EARLY_CHECK_FRAMES == 0 else speechFramesCount == EARLY_CHECK_FRAMES) {
+                    checkWhoIsTalking()
+                }
             } else {
                 silenceRun++
             }
@@ -425,17 +465,21 @@ class SpeechSegmentPipeline(
      * piece does not have to wait for the whole sentence of another person.
      */
     private fun checkWhoIsTalking() {
-        if (!joinPieces || (queueSize() == 0 && piecesInCheck.get() == 0)) return
-        val snapshot = ArrayList(speechOnlyFrames)
+        val isLive = live != null
+        if (!isLive && (!joinPieces || (queueSize() == 0 && piecesInCheck.get() == 0))) return
+        // Live: only the newest speech counts, so a change of speaker without a pause is seen too.
+        val snapshot = if (isLive) ArrayList(speechOnlyFrames.takeLast(LIVE_CHECK_FRAMES)) else ArrayList(speechOnlyFrames)
+        val threshold = if (isLive) voiceMatchThreshold + LIVE_THRESHOLD_EXTRA else voiceMatchThreshold
         val segment = segmentNo
         verifyExecutor.execute {
             if (!running.get() || segmentNo != segment) return@execute
             val audio = concatFrames(snapshot)
             val embedding = speakerVerifier.computeEmbedding(audio) ?: return@execute
             val isWearer = voiceIdEnabled && speakerVerifier.hasProfile() &&
-                speakerVerifier.verifyCleanSpeech(audio, voiceMatchThreshold, embedding = embedding).isWearer
+                speakerVerifier.verifyCleanSpeech(audio, threshold, embedding = embedding).isWearer
             val who = if (isWearer) WEARER else speakers.peek(embedding, snapshot.size * FRAME_MS)
             if (segmentNo == segment) talkingSpeaker = who
+            if (isLive && who > SpeakerTracker.UNKNOWN) liveSpeakerId = who
         }
     }
 
@@ -488,6 +532,12 @@ class SpeechSegmentPipeline(
 
         // Save clean speech clip so 1-tap "That Was Me — Mute & Learn Voice" can hot-learn it!
         lastPassedCleanSpeech = speechAudio
+
+        if (live != null) {
+            liveSpeakerId = speakers.assign(embedding, speechOnlyList.size * FRAME_MS)
+            liveIsNear = isNear
+            return
+        }
 
         // Stage 3: Distant Vocal Presence Clarity + Broadcast Loudness Normalization (-16 dBFS + tanh)
         val fullAudio = concatFrames(fullList)

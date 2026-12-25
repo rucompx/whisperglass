@@ -1,0 +1,43 @@
+name: Gemini translation test
+
+# Manual only. Streams public Turkish speech (FLEURS) to the real Gemini Live Translate models and
+# measures words, translation and delay. Uses about 10-20 minutes of audio per model from the quota of the key.
+#
+# Repository secret: GEMINI_API_KEY, set by the owner. Never use it in a pull_request workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      sentences:
+        description: "Sentences per scenario"
+        default: "8"
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: bench-audio
+          key: bench-audio-${{ hashFiles('scripts/bench/make_bench.py') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          pip install -q numpy soundfile
+          python scripts/bench/make_bench.py bench-audio
+      - name: Stream to Gemini
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SENTENCES: ${{ inputs.sentences }}
+        run: |
+          [ -n "$GEMINI_API_KEY" ] || { echo "::error::Secret GEMINI_API_KEY is not set"; exit 1; }
+          node scripts/bench/gemini_eval.mjs bench-audio "$SENTENCES" > report.md
+          sed '/<details>/,$d' report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"

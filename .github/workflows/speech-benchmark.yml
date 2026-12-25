@@ -39,9 +39,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [clean, pauses, far_noise, dialog, voices]
-        # Settings to compare. The empty one is what the app uses.
-        variant: ['']
+        part: [clean, pauses, far_noise, fast, dialog, voices]
+        # live=1: the continuous stream (default model). Empty: single clips (conversation models).
+        variant: ['live=1', '']
+        exclude:
+          - part: voices # one run measures both
+            variant: ''
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -70,7 +73,7 @@ jobs:
         env:
           WG_BENCH_DIR: ${{ github.workspace }}/bench-audio
           WG_BENCH_PART: ${{ matrix.part }}
-          WG_BENCH_LABEL: ${{ matrix.variant || 'app settings' }}
+          WG_BENCH_LABEL: ${{ matrix.variant || 'single clips' }}
           WG_BENCH_VARIANT: ${{ matrix.variant }}
         run: ./gradlew testDebugUnitTest --tests '*SpeechBenchmarkTest*' --no-daemon
       - name: Score
