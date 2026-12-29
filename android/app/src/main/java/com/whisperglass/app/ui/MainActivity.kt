@@ -158,6 +158,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun showWhatsNewDialog() {
         val message = """
+            • No more repeat loop without earphones — While the phone speaker talks, the microphone pauses. Use earphones or your glasses to hear people without gaps.
+
             • Translation while people speak — In TR → EN mode the app no longer waits for the end of a sentence. It streams the speech to a live translation model.
 
             • Better with fast speech and accents — The model hears the natural sound of the microphone, not the noise-filtered sound.
@@ -992,6 +994,8 @@ class MainActivity : AppCompatActivity() {
                         st.wearerSpeaking -> "MUTED (SPEAKING)" to getColor(R.color.wg_crimson)
                         st.wearerVoiceAutoBlocked -> "YOUR VOICE (${st.voiceSimilarityPct}%) · MUTED" to getColor(R.color.wg_crimson)
                         st.questionForWearerAlert -> "QUESTION FOR YOU!" to getColor(R.color.wg_amber)
+                        st.isWhispering && st.onPhoneSpeaker ->
+                            "MIC PAUSED · USE EARPHONES" to getColor(R.color.wg_amber)
                         st.isWhispering -> "WHISPERING" to getColor(R.color.wg_amber)
                         st.isRunning && st.gateOpen -> "SPEECH DETECTED" to getColor(R.color.wg_emerald)
                         st.isRunning -> "LISTENING" to getColor(R.color.wg_text_secondary)

@@ -517,7 +517,11 @@ class WhisperForegroundService : Service() {
                     },
                     onPlaybackActive = { active ->
                         setMediaPlaybackActive(active)
-                        WhisperStateBus.update { it.copy(isWhispering = active) }
+                        val speaker = audioEngine?.onPhoneSpeaker == true
+                        if (active && speaker && !WhisperStateBus.state.value.onPhoneSpeaker) {
+                            WhisperStateBus.addLog("[${nowStr()}] No earphones: the microphone pauses while the phone speaks.")
+                        }
+                        WhisperStateBus.update { it.copy(isWhispering = active, onPhoneSpeaker = speaker) }
                     }
                 ).apply {
                     whisperVolume = cfg.whisperVolume

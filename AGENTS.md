@@ -26,7 +26,7 @@ This file gives any AI coding agent (Antigravity, Claude Code, Cursor, Codex, Gi
 whisperglass/
 ├── AGENTS.md                   # This agent handoff guide
 ├── CLAUDE.md                   # Pointer to AGENTS.md for Claude Code
-├── ARCHITECTURE.md             # Full v2.7.0 system & neural pipeline architecture
+├── ARCHITECTURE.md             # Full v2.7.1 system & neural pipeline architecture
 ├── README.md                   # User overview, APK download links & quick start
 ├── android/                    # Native Kotlin Android project (compileSdk 35, minSdk 26, JDK 17)
 │   ├── gradlew / gradlew.bat   # Portable Gradle 8.8 wrapper
@@ -100,6 +100,7 @@ whisperglass/
 - `systemInstruction` may only hold register, names and topic (`buildLiveTranslateInstruction`). No output-format rules, no SKIP.
 - **Never send the GTCRN-filtered sound.** The filter is only for the VAD and the voice check.
 - **Never play silent server audio** (`SilenceTrimmer`): it would keep the glasses LED on.
+- **On the phone speaker the microphone pauses while a whisper plays** (`micHearsWhisper()`). Without this the app translates its own whisper in an endless loop: `echoTargetLanguage = false` does not stop it. With earphones or glasses nothing is paused.
 - The voice check needs ~1 s of speech, so the first second of the wearer's own voice goes out. English stays silent (`echoTargetLanguage = false`), and `isOwnVoiceEcho()` drops a whisper that can only come from the wearer.
 - **Real test:** `scripts/bench/gemini_eval.mjs`, workflow `gemini-eval.yml` (manual, needs the secret `GEMINI_API_KEY`, set only by the owner). Keep its setup message in step with `translateSetup()`.
 

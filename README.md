@@ -1,4 +1,4 @@
-# WhisperGlass v2.7.0
+# WhisperGlass v2.7.1
 
 **Live Smart-Glasses / Bluetooth Earpiece Simultaneous Translator (Native Android Kotlin + On-Device ONNX Neural Stack + Gemini Live API)**
 
@@ -9,11 +9,15 @@ Built for an English-speaking wearer in Türkiye: whispers natural, concise Engl
 ## Direct APK Download (No GitHub Login Required)
 
 - **Latest APK (Recommended):** [WhisperGlass-latest.apk](https://raw.githubusercontent.com/rucompx/whisperglass/main/releases/WhisperGlass-latest.apk)
-  - **v2.7.0 is signed with a test key.** Uninstall the old WhisperGlass first (v2.6.0 too), or Android refuses the installation. This deletes the API key, the settings and the voice profile on the phone.
+  - **v2.7.1 is signed with a test key.** Uninstall the old WhisperGlass first (v2.7.0 too), or Android refuses the installation. This deletes the API key, the settings and the voice profile on the phone.
 - **Previous version (release key):** [WhisperGlass-v2.4.3.apk](https://raw.githubusercontent.com/rucompx/whisperglass/v2.4.3/releases/WhisperGlass-v2.4.3.apk)
 - **All Releases & Changelog:** [GitHub Releases](https://github.com/rucompx/whisperglass/releases)
 
 ---
+
+## What changed in `v2.7.1`
+
+- Without earphones the app translated its own whisper again and again. The microphone now pauses while the phone speaker whispers. Speech during that time is lost, so use earphones or glasses.
 
 ## What changed in `v2.7.0`
 
@@ -61,7 +65,7 @@ cd whisperglass/android
 
 ### Repository Structure
 - [`AGENTS.md`](./AGENTS.md) — AI coding agent guide, invariants, and release workflow
-- [`ARCHITECTURE.md`](./ARCHITECTURE.md) — Full `v2.7.0` neural & network architecture
+- [`ARCHITECTURE.md`](./ARCHITECTURE.md) — Full `v2.7.1` neural & network architecture
 - `android/` — Native Kotlin Android Studio / Gradle project + bundled ONNX models
 - `releases/WhisperGlass-latest.apk` — Newest signed APK. Older versions stay available on their git tags (`vX.Y.Z`)
 - `web/` — Early browser-based prototype
