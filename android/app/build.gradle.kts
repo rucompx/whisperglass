@@ -36,8 +36,9 @@ android {
         applicationId = "com.whisperglass.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        versionName = "2.7.1"
+        versionCode = 24
+        versionName = "2.8.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -70,6 +71,8 @@ android {
         }
         debug {
             isMinifyEnabled = false
+            // For the emulator test in CI. The release APK keeps the two ARM types only.
+            ndk { abiFilters += "x86_64" }
         }
     }
 
@@ -131,4 +134,11 @@ dependencies {
     // org.json, so the JVM unit tests can run the bundled models and the speaker profile code off-device.
     testImplementation("com.microsoft.onnxruntime:onnxruntime:1.22.0")
     testImplementation("org.json:json:20240303")
+
+    // Emulator test: opens the real app against a small server on the test phone that acts like Gemini.
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:rules:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
+    androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }

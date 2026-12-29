@@ -44,7 +44,9 @@ data class WhisperConfig(
     val cameraEnabled: Boolean = false,
     val cameraFps: Float = 0.5f,
     val useBluetoothSco: Boolean = false,
-    val musicFilterEnabled: Boolean = true
+    val musicFilterEnabled: Boolean = true,
+    /** Text of the conversations, only on this phone. Off until the wearer turns it on. */
+    val keepHistory: Boolean = false
 )
 
 /** Translates while people speak. See GeminiLiveClient for why this is not gemini-4-live-translate. */
@@ -53,10 +55,19 @@ const val DEFAULT_MODEL = "gemini-3.5-live-translate-preview"
 object ConfigStore {
     private const val PREFS = "whisperglass_prefs"
     private const val KEY_LAST_SEEN_VERSION_CODE = "lastSeenVersionCode"
+    private const val KEY_NOTICE_ACCEPTED = "noticeAccepted_v28"
 
     fun getLastSeenVersionCode(context: Context): Int {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getInt(KEY_LAST_SEEN_VERSION_CODE, 0)
+    }
+
+    /** The wearer has read what happens with the sound. Translation does not start before that. */
+    fun isNoticeAccepted(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_NOTICE_ACCEPTED, false)
+
+    fun setNoticeAccepted(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_NOTICE_ACCEPTED, true).apply()
     }
 
     fun setLastSeenVersionCode(context: Context, versionCode: Int) {
@@ -92,7 +103,8 @@ object ConfigStore {
             cameraEnabled = p.getBoolean("cameraEnabled_v12", false),
             cameraFps = p.getFloat("cameraFps", 0.5f),
             useBluetoothSco = p.getBoolean("useBluetoothSco", false),
-            musicFilterEnabled = p.getBoolean("musicFilterEnabled_v24", true)
+            musicFilterEnabled = p.getBoolean("musicFilterEnabled_v24", true),
+            keepHistory = p.getBoolean("keepHistory", false)
         )
     }
 
@@ -120,6 +132,7 @@ object ConfigStore {
             .putFloat("cameraFps", c.cameraFps)
             .putBoolean("useBluetoothSco", c.useBluetoothSco)
             .putBoolean("musicFilterEnabled_v24", c.musicFilterEnabled)
+            .putBoolean("keepHistory", c.keepHistory)
             .apply()
     }
 }

@@ -52,6 +52,10 @@ class NativeAudioEngine(
     private val running = AtomicBoolean(false)
     @Volatile var micMuted: Boolean = false
     @Volatile var wearerSpeakingManual: Boolean = false
+
+    /** While it is set, the microphone goes only here (16 kHz PCM16), and no whisper plays. */
+    @Volatile var divertMic: ((pcm: ByteArray) -> Unit)? = null
+    private val whispersOff get() = wearerSpeakingManual || divertMic != null
     @Volatile var whisperVolume: Float = 0.95f
     @Volatile var isCurrentlyPlaying: Boolean = false
         private set
@@ -162,7 +166,7 @@ class NativeAudioEngine(
                     continue
                 }
                 idlePolls = 0
-                if (wearerSpeakingManual) continue
+                if (whispersOff) continue
                 val pcm = chunk.pcm
                 playingTurnId = chunk.turnId
                 val needWake = !isCurrentlyPlaying || (audioTrack?.playState != AudioTrack.PLAYSTATE_PLAYING)
@@ -213,6 +217,11 @@ class NativeAudioEngine(
                     offset += read
                 }
                 if (offset < FRAME_BYTES) continue
+                val divert = divertMic
+                if (divert != null) {
+                    divert(rawBytes.copyOf())
+                    continue
+                }
                 if (micMuted || wearerSpeakingManual) continue
 
                 val buf = ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -268,7 +277,7 @@ class NativeAudioEngine(
 
     /** Returns true when there was something to hear in it. */
     fun enqueuePcm24kBase64(base64: String, turnId: Long): Boolean {
-        if (!running.get() || wearerSpeakingManual) return false
+        if (!running.get() || whispersOff) return false
         val bytes = try {
             silenceTrimmer.filter(Base64.decode(base64, Base64.DEFAULT))
         } catch (_: Throwable) {
@@ -285,13 +294,19 @@ class NativeAudioEngine(
     }
 
     /** Plays a subtle 130 ms dual-tone chime into the earpiece when a question is directed at the wearer */
-    fun playQuestionChime(turnId: Long) {
-        if (!running.get() || wearerSpeakingManual) return
+    fun playQuestionChime(turnId: Long) = playTwoNotes(turnId, 587.33, 880.0)
+
+    /** Two falling notes = no connection, two rising notes = the translation works again. */
+    fun playConnectionTone(connected: Boolean) =
+        if (connected) playTwoNotes(0L, 392.0, 523.25) else playTwoNotes(0L, 392.0, 261.63)
+
+    private fun playTwoNotes(turnId: Long, first: Double, second: Double) {
+        if (!running.get() || whispersOff) return
         val noteSamples = (PLAYBACK_RATE * 0.065).toInt()
         val totalSamples = noteSamples * 2
         val pcm = ByteArray(totalSamples * 2)
         val buf = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN)
-        val freqs = doubleArrayOf(587.33, 880.0)
+        val freqs = doubleArrayOf(first, second)
         val amp = 0.16
 
         for (n in 0 until 2) {

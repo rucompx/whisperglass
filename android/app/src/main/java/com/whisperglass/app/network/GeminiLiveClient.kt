@@ -8,6 +8,7 @@ import com.whisperglass.app.config.DEFAULT_MODEL
 import com.whisperglass.app.config.WhisperConfig
 import com.whisperglass.app.config.WhisperMode
 import com.whisperglass.app.prompt.PromptEngine
+import com.whisperglass.app.usage.UsageMeter
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -16,7 +17,6 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -56,16 +56,6 @@ class GeminiLiveClient(
         private const val MAX_UNSENT_BYTES = 200_000L // ~4.5 s of audio stuck in a slow network
         private const val NO_ANSWER_SPEECH_MS = 15_000
         private const val NO_ANSWER_RETRY_MS = 60_000L
-
-        /**
-         * Continuous speech translation, best first. gemini-4-live-translate starts sooner, but in Turkish it
-         * often loses the first word after a pause (reported on the Google AI forum in December 2026 and
-         * confirmed by Google: 19 of 78 sentences, against 0 of 26 with 3.5).
-         */
-        private val TRANSLATE_MODELS = listOf(
-            "gemini-3.5-live-translate-preview",
-            "gemini-4-live-translate"
-        )
 
         private fun isTranslateModel(name: String) = name.contains("translate", ignoreCase = true)
         private val FALLBACK_MODELS = listOf(
@@ -204,7 +194,7 @@ class GeminiLiveClient(
         val primary = cfg.model.ifBlank { DEFAULT_MODEL }.takeIf { canStream || !isTranslateModel(it) }
         modelChain = when {
             primary == null -> FALLBACK_MODELS
-            isTranslateModel(primary) -> (listOf(primary) + TRANSLATE_MODELS + FALLBACK_MODELS).distinct()
+            isTranslateModel(primary) -> (listOf(primary) + LiveTranslateSetup.MODELS + FALLBACK_MODELS).distinct()
             else -> (listOf(primary) + FALLBACK_MODELS).distinct()
         }
         modelIndex = 0
@@ -254,10 +244,7 @@ class GeminiLiveClient(
         onConnectionLost()
 
         val modelLabel = currentModel()
-        val encodedKey = URLEncoder.encode(cfg.apiKey.trim(), "UTF-8")
-        val url = "wss://generativelanguage.googleapis.com/ws/" +
-            "google.ai.generativelanguage.${cfg.apiVersion}.GenerativeService.BidiGenerateContent" +
-            "?key=$encodedKey"
+        val url = GeminiEndpoint.liveUrl(cfg.apiVersion, cfg.apiKey)
 
         onState("connecting", "Connecting ($modelLabel · L$setupLevel)...")
         onLog("Opening WS -> $modelLabel (L$setupLevel)")
@@ -389,7 +376,14 @@ class GeminiLiveClient(
     private fun sendSetup(webSocket: WebSocket, cfg: WhisperConfig, modelName: String) {
         val modelPath = if (modelName.startsWith("models/")) modelName else "models/$modelName"
         if (isTranslateModel(modelName)) {
-            webSocket.send(JSONObject().put("setup", translateSetup(modelPath, cfg)).toString())
+            val setup = LiveTranslateSetup.build(
+                model = modelPath,
+                target = "en",
+                voice = if (setupLevel < 2) cfg.voiceName else null,
+                sourceHint = if (setupLevel == 0 && turnExtras) "tr-TR" else null,
+                instruction = if (setupLevel == 0) PromptEngine.buildLiveTranslateInstruction(cfg) else null
+            )
+            webSocket.send(JSONObject().put("setup", setup).toString())
             return
         }
 
@@ -448,46 +442,6 @@ class GeminiLiveClient(
 
     private fun textContent(text: String) =
         JSONObject().put("parts", JSONArray().put(JSONObject().put("text", text)))
-
-    /**
-     * Setup for continuous translation into English. No temperature here: low values make this model send
-     * silent audio. No session resumption or context window either, the server does that itself.
-     */
-    private fun translateSetup(modelPath: String, cfg: WhisperConfig): JSONObject {
-        val generationConfig = JSONObject()
-            .put("responseModalities", JSONArray().put("AUDIO"))
-            .put(
-                "translationConfig",
-                // English speech stays silent: the wearer understands it.
-                JSONObject().put("targetLanguageCode", "en").put("echoTargetLanguage", false)
-            )
-        if (setupLevel < 2) {
-            generationConfig.put(
-                "speechConfig",
-                JSONObject().put(
-                    "voiceConfig",
-                    JSONObject().put(
-                        "prebuiltVoiceConfig",
-                        JSONObject().put("voiceName", cfg.voiceName.ifBlank { "Kore" })
-                    )
-                )
-            )
-        }
-        val hints = setupLevel == 0 && turnExtras
-        val setup = JSONObject()
-            .put("model", modelPath)
-            .put("generationConfig", generationConfig)
-            .put(
-                "inputAudioTranscription",
-                if (hints) JSONObject().put("languageCodes", JSONArray().put("tr-TR")) else JSONObject()
-            )
-            .put("outputAudioTranscription", JSONObject())
-        if (hints) setup.put("realtimeInputConfig", JSONObject().put("activityHandling", "NO_INTERRUPTION"))
-        if (setupLevel == 0) {
-            setup.put("systemInstruction", textContent(PromptEngine.buildLiveTranslateInstruction(cfg)))
-        }
-        return setup
-    }
 
     private fun handleMessage(raw: String) {
         val msg = try {
@@ -565,6 +519,7 @@ class GeminiLiveClient(
                         if (ms in 40..15000) onLatencyMs(ms)
                         awaitingFirstAudio = false
                     }
+                    UsageMeter.addReceived(data.length * 3L / 4L / 48L)
                     onAudioPcm24k(data)
                 }
             }
@@ -614,6 +569,7 @@ class GeminiLiveClient(
         if (!socket.send(payload.toString())) return false
         val now = SystemClock.elapsedRealtime()
         lastClientMsgAt = now
+        UsageMeter.addSent(pcm16k.size / 32L)
         if (hasSpeech) {
             speechMsWithoutAnswer += 100
             if (speechMsWithoutAnswer >= NO_ANSWER_SPEECH_MS && now - lastNoAnswerAt > NO_ANSWER_RETRY_MS) {
@@ -683,6 +639,7 @@ class GeminiLiveClient(
             }
         }
         lastClientMsgAt = SystemClock.elapsedRealtime()
+        UsageMeter.addSent(pcm16kBytes.size / 32L)
         return true
     }
 

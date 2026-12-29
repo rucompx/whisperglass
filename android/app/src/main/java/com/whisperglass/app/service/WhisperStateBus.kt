@@ -14,6 +14,9 @@ data class TranscriptEntry(
     val turnId: Long = 0L
 )
 
+/** The wearer answers in English and the phone says it in Turkish. */
+enum class ReplyState { IDLE, LISTENING, SPEAKING }
+
 data class WhisperUiState(
     val isRunning: Boolean = false,
     val connectionState: String = "idle",
@@ -34,6 +37,9 @@ data class WhisperUiState(
     val onPhoneSpeaker: Boolean = false,
     val wearerSpeaking: Boolean = false,
     val micMuted: Boolean = false,
+    val replyState: ReplyState = ReplyState.IDLE,
+    /** No connection for some seconds: nobody is translated now. */
+    val connectionLost: Boolean = false,
     val latestWhisper: String = "Enroll your voice once, then tap Start. Your own voice and English speech stay muted while nearby and distant Turkish is queued and whispered in English.",
     val framesSent: Int = 0,
     val framesSkipped: Int = 0,

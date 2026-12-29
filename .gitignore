@@ -10,3 +10,4 @@ android/app/build/
 .idea/
 .DS_Store
 corpus/
+emulator-shots/
