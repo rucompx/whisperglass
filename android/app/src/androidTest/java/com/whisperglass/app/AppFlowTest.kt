@@ -162,7 +162,7 @@ class AppFlowTest {
             WhisperForegroundService.start(app)
             until("connected") { it.connectionState == "connected" }
             gemini.sayToWearer()
-            until("translated") { s -> s.entries.last().text.contains("doctor") }
+            until("translated") { s -> s.entries.lastOrNull()?.text?.contains("doctor") == true }
             WhisperForegroundService.stop(app)
             until("stopped") { !it.isRunning }
         }
@@ -177,7 +177,13 @@ class AppFlowTest {
     }
 
     private fun see(what: BySelector): UiObject2 {
-        val found = device.wait(Until.findObject(what), 20_000L)
+        var found: UiObject2? = null
+        val end = SystemClock.elapsedRealtime() + 20_000L
+        while (found == null && SystemClock.elapsedRealtime() < end) {
+            // "Pixel Launcher isn't responding" of a slow emulator covers the app. A crash of the app itself still fails the test.
+            if (device.hasObject(By.textContains("Launcher isn't responding"))) device.findObject(By.res("android:id/aerr_wait"))?.click()
+            found = device.wait(Until.findObject(what), 1_000L)
+        }
         if (found == null) {
             shot("failed")
             throw AssertionError("Not on the screen: $what. State: ${WhisperStateBus.state.value.copy(entries = emptyList())}")
