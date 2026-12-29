@@ -536,6 +536,11 @@
                         style="@style/Widget.Material3.Button.TextButton"
                         android:layout_width="wrap_content"
                         android:layout_height="34dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingHorizontal="10dp"
+                        android:paddingVertical="0dp"
+                        android:minWidth="0dp"
                         android:text="History"
                         android:textColor="@color/wg_amber"
                         android:textSize="12sp" />
@@ -545,6 +550,11 @@
                         style="@style/Widget.Material3.Button.TextButton"
                         android:layout_width="wrap_content"
                         android:layout_height="34dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingHorizontal="10dp"
+                        android:paddingVertical="0dp"
+                        android:minWidth="0dp"
                         android:text="Test Earpiece"
                         android:textColor="@color/wg_amber"
                         android:textSize="12sp" />
