@@ -44,7 +44,7 @@ class FakeGemini {
 
     fun dropAll() {
         offline = true
-        open.forEach { it.cancel() }
+        open.forEach { it.close(1001, "gone") } // cancel() does not work on the server side
         open.clear()
     }
 
