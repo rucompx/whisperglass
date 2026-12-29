@@ -358,6 +358,20 @@
                         app:strokeColor="@color/wg_border" />
                 </LinearLayout>
 
+                <!-- SPOKEN REPLY: English in, Turkish out of the phone speaker (Shown only while running) -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnReply"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:layout_marginTop="8dp"
+                    android:text="Reply in Turkish"
+                    android:textColor="@color/wg_emerald"
+                    android:textSize="12.5sp"
+                    android:visibility="gone"
+                    app:cornerRadius="10dp"
+                    app:strokeColor="@color/wg_emerald" />
+
                 <!-- 1-TAP ONLINE VOICE LEARNING BUTTON (Shown only while running) -->
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnTeachLastVoice"
@@ -518,10 +532,29 @@
                         android:textStyle="bold" />
 
                     <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnHistory"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingHorizontal="10dp"
+                        android:paddingVertical="0dp"
+                        android:minWidth="0dp"
+                        android:text="History"
+                        android:textColor="@color/wg_amber"
+                        android:textSize="12sp" />
+
+                    <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnDemoWhisper"
                         style="@style/Widget.Material3.Button.TextButton"
                         android:layout_width="wrap_content"
                         android:layout_height="34dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingHorizontal="10dp"
+                        android:paddingVertical="0dp"
+                        android:minWidth="0dp"
                         android:text="Test Earpiece"
                         android:textColor="@color/wg_amber"
                         android:textSize="12sp" />
@@ -540,6 +573,19 @@
                     android:text="Ambient Turkish sentences and live English whispers will appear here."
                     android:textColor="@color/wg_text_secondary"
                     android:textSize="11.5sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnWrongTranslation"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:layout_marginTop="8dp"
+                    android:text="Last Translation Was Wrong"
+                    android:textColor="@color/wg_text_secondary"
+                    android:textSize="12.5sp"
+                    android:visibility="gone"
+                    app:cornerRadius="10dp"
+                    app:strokeColor="@color/wg_border" />
             </LinearLayout>
 
             <!-- 5. COLLAPSIBLE SETTINGS DRAWER (Hidden by default for clean UI!) -->
@@ -765,9 +811,30 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:checked="false"
-                    android:text="Camera Gaze Detection (Optional)"
+                    android:text="Camera Gaze Detection (some modes send pictures to Google)"
                     android:textColor="@color/wg_text_primary"
                     android:textSize="13sp" />
+
+                <com.google.android.material.switchmaterial.SwitchMaterial
+                    android:id="@+id/swKeepHistory"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:checked="false"
+                    android:text="Keep a text history on this phone (30 days)"
+                    android:textColor="@color/wg_text_primary"
+                    android:textSize="13sp" />
+
+                <!-- Minutes of use -->
+                <TextView
+                    android:id="@+id/tvUsage"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_inset"
+                    android:lineSpacingExtra="2dp"
+                    android:padding="10dp"
+                    android:textColor="@color/wg_text_secondary"
+                    android:textSize="12sp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnBatteryOpt"
@@ -780,6 +847,15 @@
                     android:textSize="12sp"
                     app:cornerRadius="10dp"
                     app:strokeColor="@color/wg_amber" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPrivacy"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:text="Privacy Notice"
+                    android:textColor="@color/wg_text_secondary"
+                    android:textSize="12sp" />
 
                 <TextView
                     android:id="@+id/tvSettingsVersion"

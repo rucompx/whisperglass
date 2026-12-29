@@ -36,20 +36,28 @@ import com.whisperglass.app.audio.NativeAudioEngine
 import com.whisperglass.app.audio.NeuralSpeakerVerifier
 import com.whisperglass.app.audio.NeuralSpeechEnhancer
 import com.whisperglass.app.audio.QueuedUtterance
+import com.whisperglass.app.audio.ReplySpeaker
+import com.whisperglass.app.audio.SPEAKER_ECHO_MS
 import com.whisperglass.app.audio.SileroVadEngine
 import com.whisperglass.app.audio.SpeakerTracker
 import com.whisperglass.app.audio.SpeechSegmentPipeline
 import com.whisperglass.app.config.ConfigStore
 import com.whisperglass.app.config.WhisperConfig
+import com.whisperglass.app.history.HistoryRecorder
+import com.whisperglass.app.history.HistoryStore
 import com.whisperglass.app.network.GeminiLiveClient
+import com.whisperglass.app.network.ReplyTranslator
 import com.whisperglass.app.network.TurnTracker
 import com.whisperglass.app.network.TurnTranslationGate
 import com.whisperglass.app.ui.MainActivity
+import com.whisperglass.app.usage.UsageMeter
 import java.text.SimpleDateFormat
+import java.time.LocalDate
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class WhisperForegroundService : Service() {
 
@@ -68,6 +76,16 @@ class WhisperForegroundService : Service() {
         const val ACTION_TOGGLE_MIC_MUTE = "com.whisperglass.ACTION_TOGGLE_MIC_MUTE"
         const val ACTION_UPDATE_TUNING = "com.whisperglass.ACTION_UPDATE_TUNING"
         const val ACTION_TEACH_LAST_VOICE = "com.whisperglass.ACTION_TEACH_LAST_VOICE"
+
+        const val ACTION_TOGGLE_REPLY = "com.whisperglass.ACTION_TOGGLE_REPLY"
+
+        private const val CONNECTION_LOST_AFTER_MS = 4_000L // a normal change of connection takes less
+        private const val SAVE_EVERY_MS = 15_000L
+        private const val REPLY_LIMIT_MS = 60_000L
+
+        // The transcript on the screen outlives the service, so its line numbers must do so too.
+        private val turnIds = AtomicLong(0L)
+        private val historyRecorder = HistoryRecorder()
 
         @Volatile
         private var activeInstance: WhisperForegroundService? = null
@@ -95,6 +113,14 @@ class WhisperForegroundService : Service() {
                 action = ACTION_TOGGLE_WEARER_SPEAKING
             }
             context.startService(intent)
+        }
+
+        /** Starts a spoken reply, ends it so that the phone says it in Turkish, or cancels the Turkish. */
+        fun toggleReply(context: Context) {
+            if (activeInstance == null) return
+            context.startService(
+                Intent(context, WhisperForegroundService::class.java).apply { action = ACTION_TOGGLE_REPLY }
+            )
         }
 
         fun toggleMicMute(context: Context) {
@@ -151,10 +177,9 @@ class WhisperForegroundService : Service() {
     private val turnTracker = TurnTracker { SystemClock.elapsedRealtime() }
     @Volatile private var currentTurn = LiveTurn(0L, "AMBIENT", 0L)
     @Volatile private var previousTurn = LiveTurn(0L, "AMBIENT", 0L)
-    private var turnCounter = 0L
 
     // Continuous translation: no clips and no turns, only a stream in and a stream out.
-    private val liveTranscript = LiveTranscript { ++turnCounter }
+    private val liveTranscript = LiveTranscript { turnIds.incrementAndGet() }
     @Volatile private var liveSpeechStartedMs = 0L
     @Volatile private var lastAlertedLine = 0L
 
@@ -162,6 +187,35 @@ class WhisperForegroundService : Service() {
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
     @Volatile private var questionAlertedThisTurn = false
     @Volatile private var lastMeterUiUpdateMs = 0L
+
+    private class Reply(val id: Long, val translator: ReplyTranslator, val speaker: ReplySpeaker) {
+        @Volatile var hasSound = false
+    }
+    @Volatile private var reply: Reply? = null
+    private val replyLimitRunnable = Runnable { finishReply() }
+    private val replyOverRunnable = Runnable {
+        audioEngine?.divertMic = null
+        WhisperStateBus.update { it.copy(replyState = ReplyState.IDLE) }
+        repeatLostTone()
+        refreshNotification()
+    }
+
+    // Main thread only.
+    private var connectionTimerRuns = false
+    private val connectionLostRunnable = Runnable {
+        connectionTimerRuns = false
+        if (!sessionActive.get()) return@Runnable
+        WhisperStateBus.update { it.copy(connectionLost = true) }
+        WhisperStateBus.addLog("[${nowStr()}] No connection. Nobody is translated now.")
+        audioEngine?.playConnectionTone(connected = false)
+    }
+
+    private val saveRunnable = object : Runnable {
+        override fun run() {
+            initExecutor.execute { saveTexts(sessionEnds = false) }
+            mainHandler.postDelayed(this, SAVE_EVERY_MS)
+        }
+    }
 
     private val clearWearerBlockedRunnable = Runnable {
         WhisperStateBus.update { it.copy(wearerVoiceAutoBlocked = false) }
@@ -205,7 +259,7 @@ class WhisperForegroundService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopSession()
-                stopSelf()
+                stopSelf(startId) // not stopSelf(): a new start that is already on its way must survive
                 return START_NOT_STICKY
             }
             ACTION_TOGGLE_WEARER_SPEAKING -> {
@@ -216,7 +270,16 @@ class WhisperForegroundService : Service() {
                     pipeline?.onMicPaused()
                 }
                 WhisperStateBus.update { it.copy(wearerSpeaking = next) }
+                if (!next) repeatLostTone()
                 refreshNotification()
+                return START_STICKY
+            }
+            ACTION_TOGGLE_REPLY -> {
+                when (WhisperStateBus.state.value.replyState) {
+                    ReplyState.IDLE -> startReply()
+                    ReplyState.LISTENING -> finishReply()
+                    ReplyState.SPEAKING -> endReply()
+                }
                 return START_STICKY
             }
             ACTION_TOGGLE_MIC_MUTE -> {
@@ -303,17 +366,21 @@ class WhisperForegroundService : Service() {
                 connectionState = "connecting",
                 statusDetail = "Loading neural voice engine...",
                 wearerSpeaking = false,
+                replyState = ReplyState.IDLE,
                 micMuted = false,
                 wearerVoiceAutoBlocked = false,
                 voiceSimilarityPct = 0,
                 queueDepth = 0,
                 lastDistanceTag = "",
+                connectionLost = false,
                 sleepProtectionActive = true,
                 framesSent = 0,
                 framesSkipped = 0
             )
         }
 
+        mainHandler.postDelayed(saveRunnable, SAVE_EVERY_MS)
+        initExecutor.execute { HistoryStore.of(this).dropOldDays(LocalDate.now()) }
         initExecutor.execute {
             if (!sessionActive.get() || sessionGen.get() != myGen) return@execute
             try {
@@ -420,6 +487,7 @@ class WhisperForegroundService : Service() {
                             )
                         }
                         refreshNotification(detail)
+                        mainHandler.post { watchConnection(st) }
                         if (st == "error") {
                             mainHandler.post {
                                 stopSession()
@@ -560,6 +628,114 @@ class WhisperForegroundService : Service() {
         }
     }
 
+    /** Tells the wearer by sound when nobody is translated, and when it works again. */
+    private fun watchConnection(state: String) {
+        if (state == "connecting") {
+            if (!connectionTimerRuns && !WhisperStateBus.state.value.connectionLost) {
+                connectionTimerRuns = true
+                mainHandler.postDelayed(connectionLostRunnable, CONNECTION_LOST_AFTER_MS)
+            }
+            return
+        }
+        stopWatchingConnection()
+        if (!WhisperStateBus.state.value.connectionLost) return
+        WhisperStateBus.update { it.copy(connectionLost = false) }
+        if (state == "connected") audioEngine?.playConnectionTone(connected = true)
+    }
+
+    /** No tone can play during a reply or while the wearer speaks. The wearer still has to hear it. */
+    private fun repeatLostTone() {
+        if (WhisperStateBus.state.value.connectionLost) audioEngine?.playConnectionTone(connected = false)
+    }
+
+    private fun stopWatchingConnection() {
+        mainHandler.removeCallbacks(connectionLostRunnable)
+        connectionTimerRuns = false
+    }
+
+    /** Finished sentences go to the history, if the wearer wants one. The minutes of use are always counted. */
+    private fun saveTexts(sessionEnds: Boolean) {
+        try {
+            UsageMeter.save(this)
+            val lines = historyRecorder.take(WhisperStateBus.state.value.entries, sessionEnds)
+            if (currentConfig.keepHistory) HistoryStore.of(this).add(LocalDate.now(), lines)
+        } catch (t: Throwable) {
+            WhisperStateBus.addLog("[${nowStr()}] History not saved: ${t.message}")
+        }
+    }
+
+    // ==================== SPOKEN REPLY (EN -> TR, phone speaker). Main thread. ====================
+
+    private fun startReply() {
+        val engine = audioEngine ?: return
+        if (!sessionActive.get()) return
+        mainHandler.removeCallbacks(replyOverRunnable)
+        val id = turnIds.incrementAndGet()
+        val speaker = ReplySpeaker(this) { mainHandler.post { if (reply?.id == id) endReply() } }
+        val translator = ReplyTranslator(
+            config = currentConfig,
+            onHeard = { WhisperStateBus.appendTurnText(id, isWhisper = false, "YOU", it, nowStr()) },
+            onTurkish = { WhisperStateBus.appendTurnText(id, isWhisper = true, "REPLY (TR)", it, nowStr()) },
+            onAudio = {
+                reply?.takeIf { r -> r.id == id }?.hasSound = true
+                speaker.add(it)
+            },
+            onEnd = { error -> mainHandler.post { onReplyTranslated(id, error) } }
+        )
+        reply = Reply(id, translator, speaker)
+        // Without earphones the microphone still hears the end of a whisper that plays now.
+        val echo = engine.onPhoneSpeaker && engine.playbackRemainingMs() > 0L
+        val listenFrom = SystemClock.elapsedRealtime() + if (echo) SPEAKER_ECHO_MS else 0L
+        engine.divertMic = { pcm -> if (SystemClock.elapsedRealtime() >= listenFrom) translator.send(pcm) }
+        engine.flushPlayback()
+        pipeline?.onMicPaused()
+        translator.start()
+        mainHandler.postDelayed(replyLimitRunnable, REPLY_LIMIT_MS)
+        WhisperStateBus.update { it.copy(replyState = ReplyState.LISTENING) }
+        refreshNotification()
+    }
+
+    private fun finishReply() {
+        val r = reply ?: return
+        if (WhisperStateBus.state.value.replyState != ReplyState.LISTENING) return
+        mainHandler.removeCallbacks(replyLimitRunnable)
+        audioEngine?.divertMic = {} // the microphone must not hear the Turkish from the phone speaker
+        r.translator.finish()
+        r.speaker.begin()
+        WhisperStateBus.update { it.copy(replyState = ReplyState.SPEAKING) }
+        refreshNotification()
+    }
+
+    private fun onReplyTranslated(id: Long, error: String?) {
+        val r = reply?.takeIf { it.id == id } ?: return
+        if (error != null) {
+            WhisperStateBus.addLog("[${nowStr()}] Reply: $error.")
+            if (!r.hasSound) {
+                WhisperStateBus.update { it.copy(latestWhisper = "[REPLY NOT SPOKEN] ${error.replaceFirstChar(Char::uppercase)}. Please try again.") }
+                endReply()
+                return
+            }
+            WhisperStateBus.appendTurnText(id, isWhisper = true, "REPLY (TR)", " [incomplete: $error]", nowStr())
+        }
+        finishReply()
+        r.speaker.end()
+    }
+
+    /** The other people are translated again as soon as the echo of the Turkish is gone. */
+    private fun endReply() {
+        dropReply()
+        mainHandler.removeCallbacks(replyOverRunnable)
+        mainHandler.postDelayed(replyOverRunnable, SPEAKER_ECHO_MS)
+    }
+
+    private fun dropReply() {
+        mainHandler.removeCallbacks(replyLimitRunnable)
+        val r = reply ?: return
+        reply = null
+        r.translator.cancel()
+        r.speaker.stop()
+    }
+
     private fun onLiveHeard(delta: String) {
         val pipe = pipeline
         val who = pipe?.liveSpeakerId?.takeIf { it > SpeakerTracker.UNKNOWN }?.toString() ?: "?"
@@ -607,7 +783,8 @@ class WhisperForegroundService : Service() {
                     val client = liveClient
                     val segPipe = pipeline
                     if (client == null || segPipe == null || !client.isReady() || segPipe.live != null ||
-                        WhisperStateBus.state.value.wearerSpeaking
+                        WhisperStateBus.state.value.wearerSpeaking ||
+                        WhisperStateBus.state.value.replyState != ReplyState.IDLE
                     ) {
                         Thread.sleep(100L)
                         continue
@@ -630,7 +807,7 @@ class WhisperForegroundService : Service() {
                     val who = if (item.speakerId != SpeakerTracker.UNKNOWN) "SPEAKER ${item.speakerId}" else "SPEAKER ?"
 
                     previousTurn = currentTurn
-                    currentTurn = LiveTurn(++turnCounter, "$who ($distTag)", SystemClock.elapsedRealtime())
+                    currentTurn = LiveTurn(turnIds.incrementAndGet(), "$who ($distTag)", SystemClock.elapsedRealtime())
                     questionAlertedThisTurn = false
                     turnGate?.beginTurn(currentConfig.mode)
                     turnTracker.begin(releaseOnGenerationComplete = overlap)
@@ -691,6 +868,10 @@ class WhisperForegroundService : Service() {
         sessionActive.set(false)
         turnTracker.onConnectionLost()
         mainHandler.removeCallbacks(clearWearerBlockedRunnable)
+        mainHandler.removeCallbacks(saveRunnable)
+        mainHandler.removeCallbacks(replyOverRunnable)
+        stopWatchingConnection()
+        dropReply()
 
         consumerThread?.interrupt()
         try { consumerThread?.join(350) } catch (_: Throwable) {}
@@ -717,8 +898,10 @@ class WhisperForegroundService : Service() {
     }
 
     private fun stopSession() {
+        val wasActive = sessionActive.get()
         teardownPipelineAndNetwork()
         releaseSleepProtectionLocks()
+        if (wasActive) saveTexts(sessionEnds = true)
         WhisperStateBus.update {
             it.copy(
                 isRunning = false,
@@ -726,6 +909,8 @@ class WhisperForegroundService : Service() {
                 statusDetail = if (it.connectionState == "error") it.statusDetail else "Stopped",
                 isWhispering = false,
                 wearerSpeaking = false,
+                replyState = ReplyState.IDLE,
+                connectionLost = false,
                 wearerVoiceAutoBlocked = false,
                 voiceSimilarityPct = 0,
                 queueDepth = 0,
@@ -973,6 +1158,9 @@ class WhisperForegroundService : Service() {
     private fun refreshNotification(textOverride: String? = null) {
         val st = WhisperStateBus.state.value
         val msg = textOverride ?: when {
+            st.replyState == ReplyState.LISTENING -> "Reply: speak English now"
+            st.replyState == ReplyState.SPEAKING -> "The phone says your reply in Turkish"
+            st.connectionLost -> "No connection · Nobody is translated now"
             st.wearerSpeaking -> "You're speaking · Whisper temporarily muted"
             st.micMuted -> "Microphone muted"
             else -> "${st.statusDetail} · ${currentConfig.mode.label}"

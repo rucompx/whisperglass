@@ -8,5 +8,11 @@
         <item name="android:colorBackground">@color/wg_canvas</item>
         <item name="android:statusBarColor">@color/wg_canvas</item>
         <item name="android:navigationBarColor">@color/wg_canvas</item>
+        <item name="alertDialogTheme">@style/Dialog.WhisperGlass</item>
+    </style>
+
+    <style name="Dialog.WhisperGlass" parent="ThemeOverlay.AppCompat.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/bg_dialog</item>
+        <item name="colorAccent">@color/wg_amber</item>
     </style>
 </resources>

@@ -41,15 +41,20 @@ import com.whisperglass.app.config.ConfigStore
 import com.whisperglass.app.config.WhisperConfig
 import com.whisperglass.app.config.WhisperMode
 import com.whisperglass.app.databinding.ActivityMainBinding
+import com.whisperglass.app.history.HistoryRecorder
+import com.whisperglass.app.history.HistoryStore
 import com.whisperglass.app.prompt.PromptEngine
+import com.whisperglass.app.service.ReplyState
 import com.whisperglass.app.service.TranscriptEntry
 import com.whisperglass.app.service.WhisperForegroundService
 import com.whisperglass.app.service.WhisperStateBus
+import com.whisperglass.app.usage.UsageMeter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
+import java.time.LocalDate
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -109,7 +114,7 @@ class MainActivity : AppCompatActivity() {
         populateUiFromConfig()
         bindControls()
         observeServiceState()
-        showWhatsNewIfUpdated()
+        showFirstDialogs()
     }
 
     /**
@@ -145,41 +150,75 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Displays a one-time "What's New" dialog on the very first launch after an app update.
+     * A new user gets the setup. After an app update there is a one-time "What's New" dialog, and the
+     * privacy notice if it was not accepted yet.
      */
-    private fun showWhatsNewIfUpdated() {
+    private fun showFirstDialogs() {
         val currentVersion = BuildConfig.VERSION_CODE
         val lastSeen = ConfigStore.getLastSeenVersionCode(this)
-        if (currentVersion <= lastSeen) return
-
-        ConfigStore.setLastSeenVersionCode(this, currentVersion)
-        showWhatsNewDialog()
+        ConfigStore.setLastSeenVersionCode(this, maxOf(currentVersion, lastSeen))
+        lifecycleScope.launch(Dispatchers.IO) { HistoryStore.of(this@MainActivity).dropOldDays(LocalDate.now()) }
+        if (lastSeen in 1 until currentVersion) {
+            ConfigStore.setSetupDone(this)
+            showWhatsNewDialog(onClosed = { runSetup() })
+        } else {
+            runSetup()
+        }
     }
 
-    private fun showWhatsNewDialog() {
+    private val setup by lazy {
+        SetupDialogs(
+            activity = this,
+            playTestSound = { speakDemo("If you can hear this, your earphones are ready.", "en-US") },
+            enrollVoice = { requestVoiceAction("enroll_replace") }
+        )
+    }
+
+    /** Shows the steps that are still open. A step that was not finished comes back later. */
+    private fun runSetup(then: () -> Unit = {}) {
+        if (!ConfigStore.isNoticeAccepted(this)) {
+            setup.showNotice(keepHistory = config.keepHistory) { keepHistory ->
+                ConfigStore.setNoticeAccepted(this)
+                binding.swKeepHistory.isChecked = keepHistory
+                runSetup(then)
+            }
+        } else if (!ConfigStore.isSetupDone(this)) {
+            setup.showEarphoneCheck(onDone = { ConfigStore.setSetupDone(this) }, onLater = then)
+        } else {
+            then()
+        }
+    }
+
+    private fun showWhatsNewDialog(onClosed: () -> Unit = {}) {
         val message = """
-            • No more repeat loop without earphones — While the phone speaker talks, the microphone pauses. Use earphones or your glasses to hear people without gaps.
+            • Reply in Turkish — Tap the button, speak English, and tap again. The phone says it in Turkish through its own speaker, also while you wear earphones or glasses.
 
-            • Translation while people speak — In TR → EN mode the app no longer waits for the end of a sentence. It streams the speech to a live translation model.
+            • History — Keep the text of your conversations on this phone for 30 days. It is off until you turn it on.
 
-            • Better with fast speech and accents — The model hears the natural sound of the microphone, not the noise-filtered sound.
+            • Last Translation Was Wrong — One tap saves the sentence, so that you can check it or share it later.
 
-            • Less delay — When translations pile up, the whisper plays a little faster until it has caught up.
+            • Connection sounds — Two falling notes mean that nobody is translated now. Two rising notes mean that it works again.
 
-            • Glasses LED — Silent audio from the server is not played, so the LED can turn off.
+            • Minutes of use — Settings show how much sound went to Gemini today and this month.
 
-            • The modes "TR ↔ EN" and "Only When Addressed" still translate sentence by sentence.
+            • Privacy notice — Read once what happens with the sound.
         """.trimIndent()
 
         AlertDialog.Builder(this)
             .setTitle("What's New in WhisperGlass v${BuildConfig.VERSION_NAME}")
             .setMessage(message)
             .setPositiveButton("Got It", null)
+            .setOnDismissListener { if (!isChangingConfigurations && !isFinishing) onClosed() }
             .show()
+    }
+
+    private fun updateUsage() {
+        binding.tvUsage.text = UsageMeter.summary(this)
     }
 
     override fun onResume() {
         super.onResume()
+        updateUsage()
         updateBatteryOptButton()
         updateVoiceEnrollButton()
     }
@@ -237,6 +276,7 @@ class MainActivity : AppCompatActivity() {
         binding.swVoiceIdEnabled.isChecked = config.voiceIdEnabled
         binding.swBluetoothSco.isChecked = config.useBluetoothSco
         binding.swCameraEnabled.isChecked = config.cameraEnabled
+        binding.swKeepHistory.isChecked = config.keepHistory
         binding.cameraContainer.visibility = if (config.cameraEnabled) View.VISIBLE else View.GONE
 
         updateApiKeyUi()
@@ -623,6 +663,7 @@ class MainActivity : AppCompatActivity() {
             binding.panelSettings.visibility = if (settingsVisible) View.VISIBLE else View.GONE
             binding.btnToggleSettings.text = if (settingsVisible) "Close" else "Settings"
             if (settingsVisible) {
+                updateUsage()
                 binding.mainScrollView.post {
                     binding.mainScrollView.smoothScrollTo(0, binding.panelSettings.top)
                 }
@@ -674,14 +715,19 @@ class MainActivity : AppCompatActivity() {
             if (sc.directedToWearer && sc.whisperText != null) {
                 WhisperStateBus.appendEntry(TranscriptEntry(isWhisper = true, label = sc.verdict, text = sc.whisperText, timestamp = ts))
                 WhisperStateBus.update { it.copy(latestWhisper = sc.whisperText) }
-                if (ttsReady) {
-                    tts?.language = if (sc.whisperLang.startsWith("en")) Locale.US else Locale("tr", "TR")
-                    tts?.speak(sc.whisperText, TextToSpeech.QUEUE_FLUSH, null, "demo_$demoIndex")
-                }
+                speakDemo(sc.whisperText, sc.whisperLang)
             } else {
                 WhisperStateBus.appendEntry(TranscriptEntry(isWhisper = false, label = sc.verdict, text = "Stayed muted (${sc.visualCue})", timestamp = ts))
                 WhisperStateBus.update { it.copy(latestWhisper = "[MUTED] ${sc.verdict}") }
             }
+        }
+
+        binding.btnReply.setOnClickListener { WhisperForegroundService.toggleReply(this) }
+        binding.btnHistory.setOnClickListener { HistoryDialogs(this).showDays(config.keepHistory) }
+        binding.btnPrivacy.setOnClickListener { setup.showNoticeText() }
+        binding.btnWrongTranslation.setOnClickListener { reportWrongTranslation() }
+        binding.swKeepHistory.setOnCheckedChangeListener { _, checked ->
+            config = config.copy(keepHistory = checked); saveConfig(updateLiveTuning = true)
         }
 
         binding.sbVolume.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -768,6 +814,26 @@ class MainActivity : AppCompatActivity() {
         binding.tvSettingsVersion.setOnClickListener { showWhatsNewDialog() }
     }
 
+    private fun speakDemo(text: String, lang: String) {
+        if (!ttsReady) {
+            Toast.makeText(this, "This phone has no speech output for the test.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        tts?.language = if (lang.startsWith("en")) Locale.US else Locale("tr", "TR")
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "demo_$demoIndex")
+    }
+
+    private fun reportWrongTranslation() {
+        val line = HistoryRecorder().latest(WhisperStateBus.state.value.entries) ?: return
+        lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching { HistoryStore.of(this@MainActivity).reportWrong(LocalDate.now(), line) }.isSuccess
+            }
+            val text = if (saved) "Saved on this phone. Open History to see or share it." else "Could not save it."
+            Toast.makeText(this@MainActivity, text, Toast.LENGTH_LONG).show()
+        }
+    }
+
     @SuppressLint("BatteryLife")
     private fun requestIgnoreBatteryOptimization() {
         val pm = getSystemService(POWER_SERVICE) as PowerManager
@@ -790,6 +856,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestPermissionsAndStart() {
+        if (!ConfigStore.isNoticeAccepted(this)) {
+            runSetup(then = { requestPermissionsAndStart() })
+            return
+        }
         if (config.apiKey.isBlank()) {
             showApiKeyDialog(startAfterSave = true)
             return
@@ -943,7 +1013,18 @@ class MainActivity : AppCompatActivity() {
                         binding.btnTeachLastVoice.visibility = View.GONE
                     }
 
-                    val (badgeText, badgeColor) = when (st.connectionState) {
+                    binding.btnReply.visibility = if (st.isRunning) View.VISIBLE else View.GONE
+                    binding.btnReply.text = when (st.replyState) {
+                        ReplyState.IDLE -> "Reply in Turkish"
+                        ReplyState.LISTENING -> "Done — Say It in Turkish"
+                        ReplyState.SPEAKING -> "Stop the Turkish"
+                    }
+                    binding.btnWrongTranslation.visibility =
+                        if (st.entries.any { it.isWhisper && it.turnId > 0L }) View.VISIBLE else View.GONE
+
+                    val (badgeText, badgeColor) = if (st.connectionLost) {
+                        "NO CONNECTION" to getColor(R.color.wg_crimson)
+                    } else when (st.connectionState) {
                         "connected" -> "LIVE" to getColor(R.color.wg_emerald)
                         "connecting" -> "CONNECTING" to getColor(R.color.wg_amber)
                         "error" -> "ERROR" to getColor(R.color.wg_crimson)
@@ -991,6 +1072,9 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     val (gateText, gateColor) = when {
+                        st.replyState == ReplyState.LISTENING -> "SPEAK ENGLISH NOW" to getColor(R.color.wg_emerald)
+                        st.replyState == ReplyState.SPEAKING -> "SPEAKING TURKISH" to getColor(R.color.wg_amber)
+                        st.connectionLost -> "NOBODY IS TRANSLATED" to getColor(R.color.wg_crimson)
                         st.wearerSpeaking -> "MUTED (SPEAKING)" to getColor(R.color.wg_crimson)
                         st.wearerVoiceAutoBlocked -> "YOUR VOICE (${st.voiceSimilarityPct}%) · MUTED" to getColor(R.color.wg_crimson)
                         st.questionForWearerAlert -> "QUESTION FOR YOU!" to getColor(R.color.wg_amber)
