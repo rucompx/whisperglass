@@ -94,8 +94,8 @@ class AppFlowTest {
 
         // 3. A person speaks.
         gemini.sayToWearer()
-        see(By.text(FakeGemini.ENGLISH))
         until("the whisper plays") { it.isWhispering }
+        see(By.text(FakeGemini.ENGLISH))
         shot("05-whisper")
         until("the whisper is over and the track is paused") { !it.isWhispering }
 

@@ -22,6 +22,7 @@ class FakeGemini {
     companion object {
         const val TURKISH = "Yarın saat üçte doktora gideceğim."
         const val ENGLISH = "I am going to the doctor at three tomorrow."
+        const val SOUND_MS = 5_000 // a slow emulator must have time to see the screen while the sound plays
         const val REPLY_ENGLISH = "See you tomorrow."
         const val REPLY_TURKISH = "Yarın görüşürüz."
     }
@@ -52,7 +53,7 @@ class FakeGemini {
     fun sayToWearer() = open.forEach { ws ->
         ws.send(content(JSONObject().put("inputTranscription", JSONObject().put("text", TURKISH))))
         ws.send(content(JSONObject().put("outputTranscription", JSONObject().put("text", ENGLISH))))
-        ws.send(tone(ms = 900))
+        ws.send(tone(ms = SOUND_MS))
     }
 
     fun stop() {
@@ -78,7 +79,7 @@ class FakeGemini {
                 answered = true
                 webSocket.send(content(JSONObject().put("inputTranscription", JSONObject().put("text", REPLY_ENGLISH))))
                 webSocket.send(content(JSONObject().put("outputTranscription", JSONObject().put("text", REPLY_TURKISH))))
-                webSocket.send(tone(ms = 1500))
+                webSocket.send(tone(ms = SOUND_MS))
             }
         }
 
