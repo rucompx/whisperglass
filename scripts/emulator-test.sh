@@ -11,6 +11,7 @@ adb install -r -t app/build/outputs/apk/debug/app-debug.apk
 adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
+adb shell settings put global hide_error_dialogs 1 # a slow launcher would cover the app
 adb logcat -c
 adb shell am instrument -w "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/result.txt"
 adb exec-out run-as "$app" tar c -C files shots | tar x -C "$out" --strip-components=1

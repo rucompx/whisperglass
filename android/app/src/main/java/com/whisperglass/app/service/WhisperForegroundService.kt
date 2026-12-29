@@ -196,6 +196,7 @@ class WhisperForegroundService : Service() {
     private val replyOverRunnable = Runnable {
         audioEngine?.divertMic = null
         WhisperStateBus.update { it.copy(replyState = ReplyState.IDLE) }
+        repeatLostTone()
         refreshNotification()
     }
 
@@ -258,7 +259,7 @@ class WhisperForegroundService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopSession()
-                stopSelf()
+                stopSelf(startId) // not stopSelf(): a new start that is already on its way must survive
                 return START_NOT_STICKY
             }
             ACTION_TOGGLE_WEARER_SPEAKING -> {
@@ -269,6 +270,7 @@ class WhisperForegroundService : Service() {
                     pipeline?.onMicPaused()
                 }
                 WhisperStateBus.update { it.copy(wearerSpeaking = next) }
+                if (!next) repeatLostTone()
                 refreshNotification()
                 return START_STICKY
             }
@@ -378,6 +380,7 @@ class WhisperForegroundService : Service() {
         }
 
         mainHandler.postDelayed(saveRunnable, SAVE_EVERY_MS)
+        initExecutor.execute { HistoryStore.of(this).dropOldDays(LocalDate.now()) }
         initExecutor.execute {
             if (!sessionActive.get() || sessionGen.get() != myGen) return@execute
             try {
@@ -640,6 +643,11 @@ class WhisperForegroundService : Service() {
         if (state == "connected") audioEngine?.playConnectionTone(connected = true)
     }
 
+    /** No tone can play during a reply or while the wearer speaks. The wearer still has to hear it. */
+    private fun repeatLostTone() {
+        if (WhisperStateBus.state.value.connectionLost) audioEngine?.playConnectionTone(connected = false)
+    }
+
     private fun stopWatchingConnection() {
         mainHandler.removeCallbacks(connectionLostRunnable)
         connectionTimerRuns = false
@@ -675,7 +683,10 @@ class WhisperForegroundService : Service() {
             onEnd = { error -> mainHandler.post { onReplyTranslated(id, error) } }
         )
         reply = Reply(id, translator, speaker)
-        engine.divertMic = { pcm -> translator.send(pcm) }
+        // Without earphones the microphone still hears the end of a whisper that plays now.
+        val echo = engine.onPhoneSpeaker && engine.playbackRemainingMs() > 0L
+        val listenFrom = SystemClock.elapsedRealtime() + if (echo) SPEAKER_ECHO_MS else 0L
+        engine.divertMic = { pcm -> if (SystemClock.elapsedRealtime() >= listenFrom) translator.send(pcm) }
         engine.flushPlayback()
         pipeline?.onMicPaused()
         translator.start()
@@ -704,6 +715,7 @@ class WhisperForegroundService : Service() {
                 endReply()
                 return
             }
+            WhisperStateBus.appendTurnText(id, isWhisper = true, "REPLY (TR)", " [incomplete: $error]", nowStr())
         }
         finishReply()
         r.speaker.end()

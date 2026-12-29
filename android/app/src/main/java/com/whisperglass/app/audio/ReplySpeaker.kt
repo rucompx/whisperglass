@@ -16,6 +16,7 @@ import java.util.concurrent.LinkedBlockingQueue
 class ReplySpeaker(private val context: Context, private val onFinished: () -> Unit) {
     private companion object {
         const val RATE = 24_000
+        const val SLICE = RATE * 2 / 10 // 100 ms, so that stop() acts at once
         val END = ByteArray(0)
     }
 
@@ -74,7 +75,12 @@ class ReplySpeaker(private val context: Context, private val onFinished: () -> U
             while (!stopped) {
                 val pcm = queue.take()
                 if (pcm === END) break
-                track.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
+                var at = 0
+                while (at < pcm.size && !stopped) {
+                    val written = track.write(pcm, at, minOf(SLICE, pcm.size - at), AudioTrack.WRITE_BLOCKING)
+                    if (written <= 0) return
+                    at += written
+                }
                 frames += pcm.size / 2
             }
             if (!stopped) {

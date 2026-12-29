@@ -36,7 +36,13 @@ class HistoryStore(private val dir: File) {
     fun add(day: LocalDate, lines: List<HistoryLine>) {
         if (lines.isEmpty()) return
         write("$day.jsonl", lines)
-        val oldest = day.minusDays(KEEP_DAYS).toString()
+        dropOldDays(day)
+    }
+
+    /** Also runs when the history is off: the texts from before must not stay longer than promised. */
+    @Synchronized
+    fun dropOldDays(today: LocalDate) {
+        val oldest = today.minusDays(KEEP_DAYS).toString()
         dayFiles().filter { it.nameWithoutExtension < oldest }.forEach { it.delete() }
     }
 

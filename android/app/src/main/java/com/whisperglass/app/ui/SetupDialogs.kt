@@ -23,7 +23,9 @@ class SetupDialogs(
 
             • WhisperGlass has no server. We do not receive your sound, your texts or your key.
 
-            • The app never stores sound. A text history stays on this phone, and only if you turn it on.
+            • If you turn on the camera, some modes also send camera pictures to Google.
+
+            • The app never stores sound. A text history stays on this phone, and only if you turn it on. It is deleted after 30 days. Translations that you mark as wrong stay until you delete them.
 
             • Tell the people around you that you use a translator. In some countries you need their consent.
 
@@ -55,7 +57,8 @@ class SetupDialogs(
             .show()
     }
 
-    fun showEarphoneCheck() {
+    /** [onDone] = the last step was answered. [onLater] = and the wearer does not enroll the voice now. */
+    fun showEarphoneCheck(onDone: () -> Unit, onLater: () -> Unit) {
         val audio = activity.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val connected = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map(AudioDeviceInfo::getType)
         val state = if (playsOnPhoneSpeaker(null, connected)) {
@@ -68,22 +71,24 @@ class SetupDialogs(
         val dialog = AlertDialog.Builder(activity)
             .setTitle("Earphones")
             .setMessage(state)
-            .setPositiveButton("Next") { _, _ -> showVoiceStep() }
+            .setCancelable(false)
+            .setPositiveButton("Next") { _, _ -> showVoiceStep(onDone, onLater) }
             .setNeutralButton("Play Test Sound", null)
             .show()
         // Set here, so that the dialog stays open after the sound.
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { playTestSound() }
     }
 
-    private fun showVoiceStep() {
+    private fun showVoiceStep(onDone: () -> Unit, onLater: () -> Unit) {
         AlertDialog.Builder(activity)
             .setTitle("Your Voice")
             .setMessage(
                 "The app can learn your voice in about 10 seconds. Then it does not translate you when you speak " +
                     "Turkish words. The voice profile stays on this phone."
             )
-            .setPositiveButton("Enroll My Voice") { _, _ -> enrollVoice() }
-            .setNegativeButton("Later", null)
+            .setCancelable(false)
+            .setPositiveButton("Enroll My Voice") { _, _ -> onDone(); enrollVoice() }
+            .setNegativeButton("Later") { _, _ -> onDone(); onLater() }
             .show()
     }
 
@@ -97,7 +102,7 @@ class SetupDialogs(
         addView(
             LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
-                val pad = (22 * resources.displayMetrics.density).toInt()
+                val pad = (24 * resources.displayMetrics.density).toInt()
                 setPadding(pad, pad / 2, pad, 0)
                 addView(text)
                 addView(check)

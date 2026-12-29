@@ -1,4 +1,4 @@
-# WhisperGlass v2.7.1 — Technical Architecture
+# WhisperGlass v2.8.0 — Technical Architecture
 
 **WhisperGlass** (`com.whisperglass.app`) is an ultra-low-latency native Kotlin Android simultaneous translator for smart glasses and Bluetooth earpieces. It combines **three on-device ONNX neural models** with the **Gemini Live API (`BidiGenerateContent` WebSocket)** to whisper natural English translations of ambient Turkish speech while muting the wearer's own voice, filtering cafe/music noise, preserving long Turkish SOV sentences, surviving phone sleep/Doze mode, and keeping smart-glasses LEDs off during silence.
 
@@ -113,6 +113,10 @@ Implemented in `WhisperForegroundService.kt`:
 | Turn State | `android/app/src/main/java/com/whisperglass/app/network/TurnTracker.kt` | When the next clip may go out |
 | Enrollment | `android/app/src/main/java/com/whisperglass/app/audio/WearerVoiceEnrollmentSession.kt` | Auto-VAD bilingual voice enrollment & instant live voice test |
 | Live Client | `android/app/src/main/java/com/whisperglass/app/network/GeminiLiveClient.kt` | Resilient `BidiGenerateContent` WebSocket, fallback chain, 55s keepalive |
+| Spoken Reply | `android/app/src/main/java/com/whisperglass/app/network/ReplyTranslator.kt` | One reply EN → TR on its own connection. `ReplyDrain` decides when it is complete |
+| Reply Playback | `android/app/src/main/java/com/whisperglass/app/audio/ReplySpeaker.kt` | Turkish on the phone speaker, released after every reply |
+| History | `android/app/src/main/java/com/whisperglass/app/history/HistoryStore.kt` | Text on the phone, 30 days, off by default, plus the marked wrong translations |
+| Usage | `android/app/src/main/java/com/whisperglass/app/usage/UsageMeter.kt` | Minutes of sound to and from Gemini per day |
 | Output Gate | `android/app/src/main/java/com/whisperglass/app/network/TurnTranslationGate.kt` | Deterministic `SKIP`, English-in-TR→EN blocker, echo & AI-reply guard |
 | System Prompt | `android/app/src/main/java/com/whisperglass/app/prompt/PromptEngine.kt` | Translator-only lock, Turkish dialects (`şive`), song-lyrics ignore, anti-assistant few-shots |
 | Background Service | `android/app/src/main/java/com/whisperglass/app/service/WhisperForegroundService.kt` | End-to-end orchestration, sleep/Doze locks, dynamic long-turn drain timeouts |

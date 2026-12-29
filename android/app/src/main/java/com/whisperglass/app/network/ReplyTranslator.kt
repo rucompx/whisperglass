@@ -54,23 +54,28 @@ class ReplyTranslator(
     private var socket: WebSocket? = null
     private var ready = false
     private var ended = false
+    private var finishing = false
     private var attempt = 0
     private var attemptStartedAt = 0L
+    private var sentAtOnceMs = 0L // speech that waited for the connection
 
     fun start() {
-        synchronized(lock) { open() }
-        ticker.scheduleWithFixedDelay({ tick() }, 100L, 100L, TimeUnit.MILLISECONDS)
+        // The ticker first: without a network all attempts can fail at once, and that stops the ticker.
+        synchronized(lock) {
+            ticker.scheduleWithFixedDelay({ tick() }, 100L, 100L, TimeUnit.MILLISECONDS)
+            open()
+        }
     }
 
     /** 16 kHz PCM16 of the wearer. */
     fun send(pcm: ByteArray) = synchronized(lock) {
-        if (ended || drain.isFinished) return@synchronized
+        if (ended || finishing) return@synchronized
         if (waiting.size() < MAX_WAITING_BYTES) waiting.write(pcm)
         flushWaiting(all = false)
     }
 
     /** The wearer has finished speaking. The rest of the translation still comes. */
-    fun finish() = synchronized(lock) { drain.onFinished(now()) }
+    fun finish() = synchronized(lock) { finishing = true }
 
     fun cancel() = close()
 
@@ -126,6 +131,7 @@ class ReplyTranslator(
             if (ended || socket !== from) return
             if (msg.has("setupComplete")) {
                 ready = true
+                sentAtOnceMs = waiting.size() / 32L
                 flushWaiting(all = false)
                 return
             }
@@ -163,9 +169,12 @@ class ReplyTranslator(
                 error = "no connection"
                 true
             } else {
-                if (drain.isFinished) {
+                if (finishing) {
+                    if (!drain.isFinished) {
+                        flushWaiting(all = true)
+                        drain.onFinished(now(), waitedMs = sentAtOnceMs)
+                    }
                     // The model needs to hear the pause to finish its last sentence.
-                    flushWaiting(all = true)
                     sendAudio(ByteArray(CHUNK_BYTES))
                 }
                 when (drain.poll(now())) {

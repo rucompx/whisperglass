@@ -17,7 +17,7 @@ class UsageMeterTest {
             "2026-12-29" to Usage(300_000L, 60_000L)
         )
         assertEquals(
-            "Sent to Gemini today: 5 min · this month: 1 h 5 min\nWhispers this month: 11 min",
+            "Sent to Gemini today: 5 min · this month: 1 h 5 min\nReceived from Gemini this month: 11 min",
             UsageMeter.describe(days, today)
         )
     }

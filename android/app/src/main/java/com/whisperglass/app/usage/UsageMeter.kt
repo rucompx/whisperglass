@@ -40,7 +40,7 @@ object UsageMeter {
         val month = days.filterKeys { it.startsWith(today.toString().take(7)) }.values.fold(Usage(), Usage::plus)
         val day = days[today.toString()] ?: Usage()
         return "Sent to Gemini today: ${time(day.sentMs)} · this month: ${time(month.sentMs)}\n" +
-            "Whispers this month: ${time(month.receivedMs)}"
+            "Received from Gemini this month: ${time(month.receivedMs)}"
     }
 
     internal fun time(ms: Long): String {

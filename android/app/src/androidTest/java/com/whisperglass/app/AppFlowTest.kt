@@ -54,6 +54,7 @@ class AppFlowTest {
             app.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
         }
         HistoryStore.of(app).deleteAll()
+        WhisperStateBus.update { WhisperUiState() }
         GeminiEndpoint.host = gemini.start()
     }
 
@@ -154,6 +155,7 @@ class AppFlowTest {
     @Test
     fun secondSessionStartsNewLines() {
         ConfigStore.setNoticeAccepted(app)
+        ConfigStore.setSetupDone(app)
         ConfigStore.save(app, ConfigStore.load(app).copy(apiKey = "test-key", keepHistory = true))
         openApp()
         repeat(2) {

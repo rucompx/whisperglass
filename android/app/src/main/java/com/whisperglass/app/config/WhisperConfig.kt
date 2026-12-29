@@ -56,6 +56,7 @@ object ConfigStore {
     private const val PREFS = "whisperglass_prefs"
     private const val KEY_LAST_SEEN_VERSION_CODE = "lastSeenVersionCode"
     private const val KEY_NOTICE_ACCEPTED = "noticeAccepted_v28"
+    private const val KEY_SETUP_DONE = "setupDone_v28"
 
     fun getLastSeenVersionCode(context: Context): Int {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -68,6 +69,14 @@ object ConfigStore {
 
     fun setNoticeAccepted(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_NOTICE_ACCEPTED, true).apply()
+    }
+
+    /** The new user has seen the earphone and voice steps. */
+    fun isSetupDone(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_SETUP_DONE, false)
+
+    fun setSetupDone(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_SETUP_DONE, true).apply()
     }
 
     fun setLastSeenVersionCode(context: Context, versionCode: Int) {

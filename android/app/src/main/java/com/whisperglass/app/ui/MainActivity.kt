@@ -157,10 +157,12 @@ class MainActivity : AppCompatActivity() {
         val currentVersion = BuildConfig.VERSION_CODE
         val lastSeen = ConfigStore.getLastSeenVersionCode(this)
         ConfigStore.setLastSeenVersionCode(this, maxOf(currentVersion, lastSeen))
+        lifecycleScope.launch(Dispatchers.IO) { HistoryStore.of(this@MainActivity).dropOldDays(LocalDate.now()) }
         if (lastSeen in 1 until currentVersion) {
-            showWhatsNewDialog(onClosed = { askForNotice(isNewUser = false) })
+            ConfigStore.setSetupDone(this)
+            showWhatsNewDialog(onClosed = { runSetup() })
         } else {
-            askForNotice(isNewUser = lastSeen == 0)
+            runSetup()
         }
     }
 
@@ -172,12 +174,18 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun askForNotice(isNewUser: Boolean, then: () -> Unit = {}) {
-        if (ConfigStore.isNoticeAccepted(this)) return
-        setup.showNotice(keepHistory = config.keepHistory) { keepHistory ->
-            ConfigStore.setNoticeAccepted(this)
-            binding.swKeepHistory.isChecked = keepHistory
-            if (isNewUser) setup.showEarphoneCheck() else then()
+    /** Shows the steps that are still open. A step that was not finished comes back later. */
+    private fun runSetup(then: () -> Unit = {}) {
+        if (!ConfigStore.isNoticeAccepted(this)) {
+            setup.showNotice(keepHistory = config.keepHistory) { keepHistory ->
+                ConfigStore.setNoticeAccepted(this)
+                binding.swKeepHistory.isChecked = keepHistory
+                runSetup(then)
+            }
+        } else if (!ConfigStore.isSetupDone(this)) {
+            setup.showEarphoneCheck(onDone = { ConfigStore.setSetupDone(this) }, onLater = then)
+        } else {
+            then()
         }
     }
 
@@ -849,7 +857,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun requestPermissionsAndStart() {
         if (!ConfigStore.isNoticeAccepted(this)) {
-            askForNotice(isNewUser = false, then = { requestPermissionsAndStart() })
+            runSetup(then = { requestPermissionsAndStart() })
             return
         }
         if (config.apiKey.isBlank()) {
