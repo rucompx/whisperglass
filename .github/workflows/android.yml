@@ -70,10 +70,6 @@ jobs:
 
   # The real app on a virtual phone, with a small server in place of Gemini. No key, no network.
   emulator:
-    strategy:
-      fail-fast: false
-      matrix:
-        run: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -110,6 +106,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: emulator-shots-${{ matrix.run }}
+          name: emulator-shots
           path: emulator-shots/
           if-no-files-found: ignore
