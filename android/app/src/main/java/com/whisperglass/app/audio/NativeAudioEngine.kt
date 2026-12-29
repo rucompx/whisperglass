@@ -7,12 +7,15 @@ import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioRouting
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.PlaybackParams
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.util.Base64
@@ -51,6 +54,10 @@ class NativeAudioEngine(
     @Volatile var wearerSpeakingManual: Boolean = false
     @Volatile var whisperVolume: Float = 0.95f
     @Volatile var isCurrentlyPlaying: Boolean = false
+        private set
+
+    /** The whisper comes out of the phone itself, so the microphone hears it. */
+    @Volatile var onPhoneSpeaker: Boolean = false
         private set
 
     private var audioRecord: AudioRecord? = null
@@ -109,7 +116,12 @@ class NativeAudioEngine(
             .apply {
                 setVolume(min(1f, whisperVolume))
                 // Stay paused while idle so smart-glasses Bluetooth DAC & status LED turn OFF between whispers!
+                addOnRoutingChangedListener(
+                    AudioRouting.OnRoutingChangedListener { refreshOutputRoute() },
+                    Handler(Looper.getMainLooper())
+                )
             }
+        refreshOutputRoute()
 
         // 2. 16 kHz Far-Field Room AudioRecord
         val minRecBuf = AudioRecord.getMinBufferSize(
@@ -171,6 +183,7 @@ class NativeAudioEngine(
                             }
                         } catch (_: Throwable) {}
                     }
+                    refreshOutputRoute()
                     if (transitionedToActive) {
                         onPlaybackActive(true)
                     }
@@ -206,6 +219,10 @@ class NativeAudioEngine(
                 for (i in 0 until FRAME_SAMPLES) {
                     floatFrame[i] = buf.short / 32768f
                 }
+                // Without earphones the microphone hears our own whisper. Translating it again never ends.
+                if (micHearsWhisper(onPhoneSpeaker, playbackEndsAtMs.get(), SystemClock.elapsedRealtime())) {
+                    floatFrame.fill(0f)
+                }
                 onFrame512(floatFrame)
             }
         }, "WhisperAudioRec").apply { start() }
@@ -219,6 +236,14 @@ class NativeAudioEngine(
      */
     fun playbackRemainingMs(): Long =
         max(0L, playbackEndsAtMs.get() + PLAYBACK_TAIL_MARGIN_MS - SystemClock.elapsedRealtime())
+
+    private fun refreshOutputRoute() {
+        try {
+            val connected = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type }
+            onPhoneSpeaker = playsOnPhoneSpeaker(audioTrack?.routedDevice?.type, connected)
+        } catch (_: Throwable) {
+        }
+    }
 
     /** Plays a little faster while more whisper audio is waiting, so that the delay does not grow. */
     private fun followBacklog(pcmByteCount: Int) {

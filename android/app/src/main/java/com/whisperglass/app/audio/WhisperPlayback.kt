@@ -1,5 +1,6 @@
 package com.whisperglass.app.audio
 
+import android.media.AudioDeviceInfo
 import kotlin.math.abs
 
 /**
@@ -48,6 +49,35 @@ class SilenceTrimmer(private val sampleRate: Int, private val keepMs: Int = 240)
         return true
     }
 }
+
+/** After the estimated end of a whisper: start delay of the audio track, room echo and microphone buffer. */
+const val SPEAKER_ECHO_MS = 700L
+
+private val PHONE_OUTPUTS = setOf(
+    AudioDeviceInfo.TYPE_BUILTIN_EARPIECE,
+    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE
+)
+
+private val EXTERNAL_OUTPUTS = setOf(
+    AudioDeviceInfo.TYPE_WIRED_HEADSET,
+    AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+    AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+    AudioDeviceInfo.TYPE_USB_DEVICE,
+    AudioDeviceInfo.TYPE_USB_HEADSET,
+    AudioDeviceInfo.TYPE_HEARING_AID,
+    AudioDeviceInfo.TYPE_BLE_HEADSET,
+    AudioDeviceInfo.TYPE_BLE_SPEAKER
+)
+
+/** [routed] is the output of the audio track, or null while Android has not chosen one yet. */
+fun playsOnPhoneSpeaker(routed: Int?, connected: List<Int>): Boolean =
+    if (routed != null) routed in PHONE_OUTPUTS else connected.none { it in EXTERNAL_OUTPUTS }
+
+/** True while the microphone would hear our own whisper from the phone speaker. */
+fun micHearsWhisper(onPhoneSpeaker: Boolean, whisperEndsAtMs: Long, nowMs: Long): Boolean =
+    onPhoneSpeaker && whisperEndsAtMs > 0L && nowMs < whisperEndsAtMs + SPEAKER_ECHO_MS
 
 /** How fast the whisper plays when translations pile up. The voice keeps its pitch. */
 fun catchUpSpeed(waitingMs: Long): Float = when {

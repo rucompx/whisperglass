@@ -30,6 +30,8 @@ data class WhisperUiState(
     val sleepProtectionActive: Boolean = false,
     val questionForWearerAlert: Boolean = false,
     val isWhispering: Boolean = false,
+    /** No earphones: the microphone pauses while the phone speaker whispers. */
+    val onPhoneSpeaker: Boolean = false,
     val wearerSpeaking: Boolean = false,
     val micMuted: Boolean = false,
     val latestWhisper: String = "Enroll your voice once, then tap Start. Your own voice and English speech stay muted while nearby and distant Turkish is queued and whispered in English.",

@@ -342,7 +342,8 @@ class SpeechSegmentPipeline(
 
         // 3. Adaptive Ambient Music Floor + Silero VAD v5 inference (<1 ms)
         val vadProb = vad.processFrame(cleanFrame)
-        if (!inSpeech && vadProb < 0.25f) {
+        // -72 dB is the muted microphone (whisper on the phone speaker), not the room.
+        if (!inSpeech && vadProb < 0.25f && rawDb > -72) {
             val alpha = if (rawDb < ambientFloorDb) 0.08f else 0.025f
             ambientFloorDb = ambientFloorDb * (1f - alpha) + rawDb * alpha
         }
